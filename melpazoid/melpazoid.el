@@ -359,7 +359,7 @@ a Docker container, e.g. kellyk/emacs does not include the .el files."
   (melpazoid-misc "(fmakunbound" "`fmakunbound` should rarely occur in packages") ; nofmt
   (melpazoid-misc "(with-no-warnings" "Avoid `with-no-warnings` in production code; handle the root cause whenever possible") ; nofmt
   (melpazoid-misc "(with-suppressed-warnings" "Avoid `with-suppressed-warnings` in production code; handle the root cause whenever possible") ; nofmt
-  (melpazoid-misc "(ignore-errors" "Avoid `ignore-errors` in production code; handle the root cause whenever possible") ; nofmt
+  (melpazoid-misc "(ignore-errors" "Avoid `ignore-errors` in production code; handle a specific root cause when possible (q.v. `ignore-error` singular)") ; nofmt
   (melpazoid-misc "([^ ]*read-string \"[^\"]+[^ \"]\")" "`read-string` prompts should often end with a space" t) ; nofmt
   (melpazoid-misc "(string-match[^(](symbol-name" "Prefer to use `eq` on symbols") ; nofmt
   (melpazoid-misc "(defcustom [^ ]*--" "Customizable variables shouldn't be private" t) ; nofmt
