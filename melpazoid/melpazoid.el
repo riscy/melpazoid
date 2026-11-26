@@ -327,6 +327,7 @@ a Docker container, e.g. kellyk/emacs does not include the .el files."
   (melpazoid-misc "http://" "Prefer `https` over `http` if possible ([why?](https://news.ycombinator.com/item?id=22933774))" nil t t) ; nofmt
   (melpazoid-misc "(when (not " "Optionally use `unless ...` instead of `when (not ...)`") ; nofmt
   (melpazoid-misc "(when (null " "Optionally use `unless ...` instead of `when (null ...)`") ; nofmt
+  (melpazoid-misc "(not (null " "It may be possible to collapse this double negation (`not` aliases `null`)") ; nofmt
   (melpazoid-misc "line-number-at-pos" "line-number-at-pos is surprisingly slow on Emacs<31")
   (melpazoid-misc ")\n\n\n+(" "Prefer one blank line between this top-level form and the next") ; nofmt
   (melpazoid-misc ";; Package-Version" "Prefer `;; Version` over `;; Package-Version` (MELPA automatically adds `Package-Version`)" nil t nil t) ; nofmt
@@ -392,8 +393,8 @@ a Docker container, e.g. kellyk/emacs does not include the .el files."
   (melpazoid-misc "(progn (end-of-line) (point))" "Consider `pos-eol`") ; nofmt
   ;; boolean expressions
   (melpazoid-misc "(eq [^()]*\\<nil\\>.*)" "You can use `null` (or `not`) instead of `eq`")
-  (melpazoid-misc "(not (not " "It may be possible to collapse this double negation") ; nofmt
-  (melpazoid-misc "(not (null " "It may be possible to collapse this double negation (`not` aliases `null`)") ; nofmt
+  (melpazoid-misc "(not (not " "Collapse this double negation or use `(not (null x))` to disambiguate a bool cast") ; nofmt
+  (melpazoid-misc "(null (not " "Collapse this double negation or use `(not (null x))` to disambiguate a bool cast") ; nofmt
   (melpazoid-misc "(unless (not " "Use `when ...` instead of `unless (not ...)`") ; nofmt
   (melpazoid-misc "(unless (null " "Use `when ...` instead of `unless (null ...)`") ; nofmt
   ;; working with modes
