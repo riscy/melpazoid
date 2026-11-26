@@ -475,7 +475,7 @@ def _check_physical_layout_of_pkg() -> None:  # noqa: PLR0912
     local_providers: set[str] = set()  # (provide 'pkg-x)
     local_requires: dict[str, set[str]] = {}  # (require 'pkg-x)
     local_declares: dict[str, set[str]] = {}  # (declare-function pkg-x-f "pkg-x")
-    external_declares: dict[str, set[str]] = {}  # (declare-function dep-f "dep-f")
+    external_declares: dict[str, set[str]] = {}  # (declare-function dep-f "dep")
     el_files = list(_PKG_PATH.rglob('*.el'))
     el_files_stems = {el_file.stem for el_file in el_files}
     for requirer in el_files:
@@ -485,7 +485,7 @@ def _check_physical_layout_of_pkg() -> None:  # noqa: PLR0912
             if provider in el_files_stems:
                 local_requires.setdefault(requirer.stem, set()).add(provider)
                 local_providers.add(provider)
-        for m in re.finditer(r'(?m)^[(]declare-function\s*[^\s]*\s*"([^"]+)"', elisp):
+        for m in re.finditer(r'(?m)^[(]declare-function\s*[^\s"]+\s*"([^"]+)"', elisp):
             provider = m.groups()[0]
             if provider in el_files_stems:
                 local_declares.setdefault(requirer.stem, set()).add(provider)
@@ -497,7 +497,7 @@ def _check_physical_layout_of_pkg() -> None:  # noqa: PLR0912
     if len(el_files) > 1:
         orphans = el_files_stems - local_providers - set(local_requires)
     if any((orphans, local_declares, external_declares, len(el_files) > 5)):
-        print('\n━ Physical layout:')
+        print('\n━ Physical layout (reference):')
         print('```mermaid')
         print('flowchart RL')
         index = 0
