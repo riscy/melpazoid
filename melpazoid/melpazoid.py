@@ -53,64 +53,218 @@ CLR_INFO = '' if NO_COLOR else '\033[32m'
 MELPA_PR = r'https?://github.com/melpa/melpa/pull/([0-9]+)'
 
 
-def _return_code(return_code: int | None = None) -> int:
-    """Return (and optionally set) the current return code.
-    If return_code matches env var EXPECT_ERROR, return 0 --
-    this is useful for running CI checks on melpazoid itself.
-    """
-    global _RETURN_CODE  # noqa: PLW0603
-    if return_code is not None:
-        _RETURN_CODE = return_code
-    expect_error = int(os.environ.get('EXPECT_ERROR', '0'))
-    return 0 if expect_error == _RETURN_CODE else _RETURN_CODE
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    target_help = 'a recipe, a path to a recipe or package, or a MELPA PR URL'
+    parser.add_argument('target', help=target_help, nargs='?', type=_argparse_target)
+    parser.add_argument('--license', help='only check licenses', action='store_true')
+    parser.add_argument('--recipe', help='a valid MELPA recipe', type=_argparse_recipe)
+    pargs = parser.parse_args()
 
-
-def is_recipe(recipe: str) -> bool:
-    """Validate whether the recipe looks correct.
-    >>> assert is_recipe('(abc :repo "xyz" :fetcher github) ; abc recipe!')
-    >>> assert not is_recipe('(a/b :repo "xyz" :fetcher github)')
-    >>> assert not is_recipe('??')
-    """
-    try:
-        tokens = _tokenize_expression(recipe)
-    except ValueError:
-        return False
-    len_minimal_recipe = 7  # 1 for name, 2 for repo, 2 for fetcher, 2 for parens
-    if len(tokens) < len_minimal_recipe or tokens[0] != '(' or tokens[-1] != ')':
-        return False
-    if ':fetcher' not in recipe or (':repo' not in recipe and ':url' not in recipe):
-        return False
-    if not re.match(r"[A-Za-z\-]", tokens[1]):
-        return False
-    try:
-        return bool(_recipe_struct_elisp(recipe))
-    except ChildProcessError:
-        return False
-
-
-def _note(message: str, color: str = '', highlight: str = '') -> None:
-    """Print a note, possibly in color, possibly highlighting specific text."""
-    clr_off = CLR_OFF if color else ''
-    if highlight:
-        print(re.sub(f"({highlight})", f"{color}\\g<1>{clr_off}", message))
+    if pargs.license:
+        if not os.environ.get('RECIPE'):
+            _fail('Set a recipe using `target` or with: [--recipe RECIPE]')
+            return
+        review_recipe_license(os.environ['RECIPE'])
+    elif 'MELPA_PR_URL' in os.environ:
+        review_pr(os.environ['MELPA_PR_URL'])
+    elif 'RECIPE' in os.environ:
+        review_recipe(os.environ['RECIPE'])
+    elif _using_local_repo():  # (and 'RECIPE' not in os.environ)
+        _fail('Set a recipe with: [--recipe RECIPE]')
     else:
-        print(f"{color}{message}{clr_off}")
+        review_loop()
 
 
-def _fail(message: str, highlight: str = '') -> None:
-    _note(message, CLR_ERROR, highlight)
-    _return_code(2)
+def _argparse_target(target: str) -> str:
+    """Parse target (is it a MELPA_PR_URL, a RECIPE, the root of a LOCAL_REPO?).
+    Set (backward-compatible) env vars accordingly.
+    """
+    if re.match(MELPA_PR, target):
+        os.environ['MELPA_PR_URL'] = target
+    elif Path(target).is_file():
+        potential_recipe = Path(target).read_text('utf-8')
+        if not _is_recipe(potential_recipe):
+            raise argparse.ArgumentTypeError(f"{target!r} contains an invalid recipe")
+        os.environ['RECIPE'] = potential_recipe
+    elif Path(target).is_dir():
+        os.environ['LOCAL_REPO'] = target
+    else:
+        raise argparse.ArgumentTypeError(f"{target!r} must be a MELPA PR or local path")
+    return target
 
 
-def _warn(message: str, highlight: str = '') -> None:
-    _note(message, CLR_WARN, highlight)
-    if _WARN_IS_ERROR:
-        _return_code(2)
+def _argparse_recipe(recipe: str) -> str:
+    """Parse and validate user input recipe.
+    Set (backward-compatible) RECIPE env var accordingly.
+    """
+    if not _is_recipe(recipe):
+        raise argparse.ArgumentTypeError(f"{recipe!r} must be a valid MELPA recipe")
+    os.environ['RECIPE'] = recipe
+    return recipe
 
 
-def check_containerized_build(recipe: str, repo: Path) -> None:
-    """Build a Docker/Podman container to run checks on repo, given a recipe."""
-    if not is_recipe(recipe):
+def _using_local_repo() -> Path | None:
+    if not os.environ.get('LOCAL_REPO'):
+        return None
+    return Path.expanduser(Path(os.environ['LOCAL_REPO']))
+
+
+def review_loop() -> None:
+    """Review MELPA recipes and/or pull requests in a loop."""
+    targets = _review_loop_targets()
+    for target in targets:
+        try:
+            start = time.perf_counter()
+            if _is_recipe(target):
+                _note(f"<!-- Checking recipe: {_prettify_recipe(target)} -->")
+                review_recipe(target)
+            elif re.match(MELPA_PR, target):
+                _note(f"<!-- Checking pull request: {target} -->")
+                review_pr(target)
+            if _return_code() != 0:
+                _fail(f'<!-- Failed in {time.perf_counter() - start:.2f}s -->')
+            else:
+                _note(f'<!-- Finished in {time.perf_counter() - start:.2f}s -->')
+        except KeyboardInterrupt:  # noqa: PERF203
+            breakpoint()  # noqa: T100
+
+
+def _review_loop_targets() -> Iterator[str]:
+    """Continuously yield review targets."""
+    previous_target = None
+    if shutil.which('pbpaste'):
+        print('Monitoring the clipboard for recipes and PRs...')
+    while True:
+        if shutil.which('pbpaste'):
+            possible_target = subprocess.check_output('pbpaste').decode()
+        else:
+            possible_target = input("Enter recipe or URL for MELPA PR: ")
+        target = None
+        if melpa_pr_url_match := re.match(MELPA_PR, possible_target):
+            target = melpa_pr_url_match.string[: melpa_pr_url_match.end()]
+        elif _is_recipe(possible_target):
+            target = _prettify_recipe(possible_target)
+        elif '/melpa/recipes/' in possible_target and Path(possible_target).is_file():
+            possible_target_text = Path(possible_target.strip()).read_text()
+            if _is_recipe(possible_target_text):
+                target = _prettify_recipe(possible_target_text)
+        if target and target != previous_target:
+            previous_target = target
+            yield target
+        elif (
+            possible_target.startswith('https://github.com/melpa/melpa/pulls')
+            and possible_target != previous_target
+        ):
+            previous_target = possible_target
+            subprocess.run(['uv', 'run', 'melpazoid_awaiting.py'], check=True)
+        time.sleep(1)
+
+
+def review_recipe_license(recipe: str) -> None:
+    """Check *only* the license for a MELPA recipe."""
+    _return_code(0)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # package-build prefers the directory to be named after the package:
+        repo = Path(tmpdir) / package_name(recipe)
+        clone_address = _clone_address(recipe)
+        if local_repo := _using_local_repo():
+            print(f"Using local repository at {local_repo}")
+            shutil.copytree(local_repo, repo)
+            _extract_files_to_pkg(recipe, repo)
+            _check_licenses_in_pkg(recipe, repo)
+        else:
+            _clone(clone_address, repo, _branch(recipe), _fetcher(recipe))
+            _extract_files_to_pkg(recipe, repo)
+            _check_licenses_in_pkg(recipe, repo)
+
+
+def review_recipe(recipe: str) -> None:
+    """Review a single MELPA recipe."""
+    _return_code(0)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # package-build prefers the directory to be named after the package:
+        repo = Path(tmpdir) / package_name(recipe)
+        clone_address = _clone_address(recipe)
+        if local_repo := _using_local_repo():
+            print(f"Using local repository at {local_repo}")
+            shutil.copytree(local_repo, repo)
+            section_containerized_build(recipe, repo)
+            section_packaging_and_license(recipe, repo)
+            section_package_name(recipe, repo)
+            section_physical_layout_of_pkg()
+        else:
+            _clone(clone_address, repo, _branch(recipe), _fetcher(recipe))
+            section_containerized_build(recipe, repo)
+            section_packaging_and_license(recipe, repo)
+            section_package_name(recipe, repo)
+            section_physical_layout_of_pkg()
+            _check_repo_upkeep(recipe, repo)
+
+
+def review_pr(pr_url: str) -> None:
+    """Review an entire PR on MELPA."""
+    _return_code(0)
+    match = re.match(MELPA_PR, pr_url)
+    assert match
+    _check_pr_template(pr_number=match.groups()[0])
+    changed_files = _pr_changed_files(pr_number=match.groups()[0])
+
+    for changed_file in changed_files:
+        filename = changed_file['filename']
+        if not filename.startswith('recipes/'):
+            _note(f"Skipping {filename} (file is not in ./recipes/)")
+            continue
+
+        if changed_file['status'] == 'removed':
+            _note(f"Skipping {filename} (file was removed in this PR)")
+            continue
+
+        recipe = _url_get_cached(changed_file['raw_url'])
+        if Path(filename).name != package_name(recipe):
+            _fail(f"'{filename}' does not match '{package_name(recipe)}'")
+            continue
+
+        try:
+            _recipe_struct_elisp(recipe)
+        except ChildProcessError as err:
+            _fail(f"Invalid recipe in PR `{recipe.strip()}`: {err}")
+            continue
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # package-build prefers the directory to be named after the package:
+            repo = Path(tmpdir) / package_name(recipe)
+            try:
+                _clone(
+                    _clone_address(recipe),
+                    into=repo,
+                    branch=_branch(recipe),
+                    fetcher=_fetcher(recipe),
+                )
+            except subprocess.CalledProcessError:
+                _fail(f"Failed to clone {recipe!r}")
+                continue
+
+            section_containerized_build(recipe, repo)
+            section_packaging_and_license(recipe, repo)
+            section_package_name(recipe, repo)
+            section_physical_layout_of_pkg()
+            # TODO: move "footnotes" over to review_recipe, too?
+            print('\n<!-- PR reviewer footnotes:')
+            _note(f"{_prettify_recipe(recipe)}", CLR_INFO, ':[^ ]+')
+            _check_repo_upkeep(recipe, repo)
+            if reminder_json := os.environ.get('MELPAZOID_REMINDERS'):
+                for pattern, reminder in json.loads(reminder_json).items():
+                    if re.search(pattern, recipe):
+                        _note(f"- REMINDER: {reminder}", CLR_INFO)
+            print('-->\n')
+
+
+def section_containerized_build(recipe: str, repo: Path) -> None:
+    """Build a Docker/Podman container to run multiple elisp-focused checks.
+    Can output multiple report sections (byte-compile, package-lint, etc.)
+    """
+    if not _is_recipe(recipe):
         _fail(f"Not a valid recipe: {recipe}")
         return
 
@@ -150,328 +304,7 @@ def check_containerized_build(recipe: str, repo: Path) -> None:
             print(line)
 
 
-def _extract_files_to_pkg(recipe: str, repo: Path) -> list[Path]:
-    files = [f.relative_to(repo) for f in _files_in_recipe(recipe, repo)]
-    elisp_files = [file_.name for file_ in files if file_.suffix == '.el']
-    if len(elisp_files) != len(set(elisp_files)):
-        _fail(f"Multiple .el files with the same name: {' '.join(sorted(elisp_files))}")
-        return []
-
-    shutil.rmtree(_PKG_PATH, ignore_errors=True)
-    for ii, file in enumerate(files):
-        files[ii] = _PKG_PATH / (file.name if file.name.endswith('.el') else file)
-        files[ii].parent.mkdir(parents=True, exist_ok=True)
-        # shutil.copy/copytree won't work here because file can be a file or a dir:
-        subprocess.run(['cp', '-r', str(repo / file), files[ii]], check=True)
-    return files
-
-
-def _files_in_recipe(recipe: str, repo: Path) -> list[Path]:
-    """Return a file listing, relative to repo.
-    Raise ChildProcessError if the recipe does not work against repo.
-    >>> _files_in_recipe('(melpazoid :fetcher github :repo "xyz")', Path('melpazoid'))
-    [PosixPath('melpazoid/melpazoid.el')]
-    """
-    if not any(repo.rglob('*.el')):
-        _fail('There are no *.el files in the repo.')
-    filenames = eval_elisp(
-        f"""
-        (require 'package-build)
-        (setq package-build-working-dir "{repo.parent}")
-        (setq rcp {_recipe_struct_elisp(recipe)})
-        (send-string-to-terminal
-            (mapconcat #'car (package-build-expand-files-spec rcp t) "\n"))
-        """
-    ).split('\n')
-    files = [repo / filename for filename in filenames]
-    return sorted(file for file in files if file.exists())
-
-
-def _default_recipe(recipe: str) -> str:
-    """Simplify the given recipe by removing ':files'.
-    >>> _default_recipe('(recipe :fetcher hg :repo "a/b" :branch na :files ("*.el"))')
-    '(recipe :fetcher hg :repo "a/b" :branch na)'
-    >>> _default_recipe('(recipe :fetcher hg :url "a/b")')
-    '(recipe :fetcher hg :url "a/b")'
-    """
-    tokens = _tokenize_expression(recipe)
-    fetcher = tokens.index(':fetcher')
-    repo = tokens.index(':repo' if ':repo' in tokens else ':url')
-    indices = [1, fetcher, fetcher + 1, repo, repo + 1]
-    if ':branch' in tokens:
-        branch = tokens.index(':branch')
-        indices += [branch, branch + 1]
-    return '(' + ' '.join(operator.itemgetter(*indices)(tokens)) + ')'
-
-
-def _tokenize_expression(expression: str) -> list[str]:
-    """Turn an elisp expression into a list of tokens.
-    Raise ValueError if the expression can't be parsed.
-    >>> _tokenize_expression('(shx :repo "riscy/xyz" :fetcher github) ; comment')
-    ['(', 'shx', ':repo', '"riscy/xyz"', ':fetcher', 'github', ')']
-    """
-    lexer = shlex.shlex(expression)
-    lexer.quotes = '"'
-    lexer.commenters = ';'
-    lexer.wordchars = lexer.wordchars + "':-"
-    tokens = list(lexer)
-    unbalanced_parens = 0
-    for t in tokens:
-        if t == '(':
-            unbalanced_parens += 1
-        if t == ')':
-            unbalanced_parens -= 1
-            if unbalanced_parens < 0:
-                break
-    if unbalanced_parens == 0:
-        return tokens
-    raise ValueError(f"Unbalanced expression: {expression}")
-
-
-def package_name(recipe: str) -> str:
-    """Return the package's name, based on the recipe.
-    >>> package_name('(shx :files ...)')
-    'shx'
-    """
-    return _tokenize_expression(recipe)[1]
-
-
-def _main_file(files: list[Path], recipe: str) -> Path | None:
-    """Figure out the 'main' file of the recipe, per MELPA convention.
-    >>> _main_file([Path('pkg/a.el'), Path('pkg/b.el')], '(a :files ...)')
-    PosixPath('pkg/a.el')
-    >>> _main_file([Path('a.el'), Path('b.el')], '(b :files ...)')
-    PosixPath('b.el')
-    >>> _main_file([Path('a.el'), Path('a-pkg.el')], '(a :files ...)')
-    PosixPath('a-pkg.el')
-    """
-    name = package_name(recipe)
-    try:
-        return next(
-            el
-            # the code in #'package-build--build-multi-file-package that
-            # determines the 'main' file is not quite exposed but it first
-            # looks for name-pkg.el, then name-pkg.el.in, and then name.el,
-            # which happens to match sorted() order:
-            for el in sorted(files)
-            if el.name in (f"{name}-pkg.el", f"{name}-pkg.el.in", f"{name}.el")
-        )
-    except StopIteration:
-        return None
-
-
-def _write_requirements(name: str, files: list[Path]) -> None:
-    """Create a little elisp script that Docker/Podman will run as setup."""
-    with (
-        Path('_requirements.el').open('w', encoding='utf-8') as requirements_el,
-        Path('_native_deps').open('w', encoding='utf-8') as native_deps,
-    ):
-        requirements_el.write(
-            f";; {time.strftime('%Y-%m-%d')} ; helps to invalidate old build cache\n\n"
-            + ";; NOTE: emacs --script <file.el> will set `load-file-name' to <file.el>\n"
-            + ";; which can disrupt the compilation of packages that use that variable:\n"
-            + "(setq load-file-name nil)\n"
-            + ";; (setq network-security-level 'low)  ; expired certs last resort\n"
-            + "(require 'package)\n"
-            + "(package-initialize)\n"
-            + """(add-to-list 'package-archives '("melpa" . "http://melpa.org/packages/"))\n"""
-            + "(package-refresh-contents)\n"
-            + "(setq package-install-upgrade-built-in t)\n"
-            + "(package-install 'pkg-info)\n"
-            + "(package-install 'package-lint)\n"
-        )
-        if name.startswith('mu4e-'):
-            native_deps.write('mu4e ')
-        requirements_override: set[str] = set()  # for developer use
-        for req in package_requires(*files) | requirements_override:
-            req_, *version_maybe = req.split()
-            version = version_maybe[0].strip('"') if version_maybe else 'N/A'
-            if req_ == 'emacs':
-                continue
-            if '"' in req_:  # common failure mode: misplaced quotation marks
-                _fail(f"- Package names should not be quoted: `{req}`")
-                continue
-            if req_ == 'marginalia':
-                _fail(
-                    "- Don't require marginalia: https://github.com/minad/marginalia#adding-custom-annotators-or-classifiers"
-                )
-            # always install the latest available version of the dependency.
-            requirements_el.write(
-                f'\n(message "Installing {req_} {version} or later")\n'
-                + f"(ignore-errors (package-install (cadr (assq '{req_} package-archive-contents))))\n"
-            )
-
-            if req_ == 'vterm':
-                native_deps.write("cmake libvterm-dev ")
-                requirements_el.write('(setq vterm-always-compile-module t)\n')
-                requirements_el.write('(vterm-module-compile)\n')
-            if req_ == 'forge':
-                native_deps.write('git ')
-
-
-def package_requires(*files: Path) -> set[str]:
-    """Return (downcased) requirements given a listing of files.
-    If a recipe is given, use it to determine which file is the main file;
-    otherwise scan every .el file for requirements.
-    """
-    reqs: set[str] = set()
-    for file_ in (f for f in files if f.is_file()):
-        file_contents = file_.read_text(encoding='utf-8', errors='replace')
-        try:
-            if file_.name.endswith('-pkg.el'):
-                reqs = reqs.union(_reqs_from_pkg_el(file_contents))
-            elif file_.name.endswith('.el'):
-                reqs = reqs.union(_reqs_from_el_file(file_contents))
-        except ValueError as err:
-            _fail(f"<!-- Couldn't parse requirements in {file_.name}: {err} -->")
-    return reqs
-
-
-def _reqs_from_pkg_el(pkg_el_text: str) -> set[str]:
-    """Pull the requirements out of a -pkg.el file.
-    >>> sorted(_reqs_from_pkg_el(
-    ...   '''(define-package "x" "1.2" "A pkg." '(a (b "31.5")))'''))
-    ['a', 'b "31.5"']
-    """
-    # TODO: fails if EXTRA-PROPERTIES args were given to #'define-package
-    reqs = ' '.join(_tokenize_expression(pkg_el_text)[5:-1])
-    reqs = reqs[reqs.find("' (") + 2 :]
-    reqs = reqs[: reqs.find(') )') + 3]
-    return {
-        req.replace(')', '').strip().lower()
-        for req in re.split('[()]', reqs)
-        if req.strip()
-    }
-
-
-def _reqs_from_el_file(el_file_text: str) -> set[str]:
-    r"""Use shlex to pull the requirements out of an elisp file.
-    >>> _reqs_from_el_file(';; package-requires: ((emacs "24.4"))')
-    {'emacs "24.4"'}
-    >>> sorted(_reqs_from_el_file(';; Package-Requires: ((emacs "27.1") websocket f)'))
-    ['emacs "27.1"', 'f', 'websocket']
-    >>> sorted(_reqs_from_el_file('Package-Requires: ((emacs "29.1")\n(calfw "2.0"))'))
-    ['calfw "2.0"', 'emacs "29.1"']
-    """
-    if not (match := re.search('package-requires:', el_file_text, re.IGNORECASE)):
-        return set()
-    lexer = shlex.shlex(el_file_text[match.end() :])
-    lexer.quotes = '"'
-    lexer.commenters = ''
-    lexer.whitespace += ';'
-    lexer.wordchars += "':-"
-    tokens = []
-    parens_depth = 0
-    for tok in lexer:
-        tokens.append(tok)
-        parens_depth += tok == '('
-        parens_depth -= tok == ')'
-        if parens_depth <= 0:
-            break
-    assert tokens[0] == '(' and tokens[-1] == ')', tokens
-    substring = ' '.join(tokens[1:-1])
-    return {
-        x.group().lower().replace('( ', '').replace(' )', '')
-        for x in re.finditer(r'\( [^()]+ \)|[a-z]+', substring)
-    }
-
-
-@functools.lru_cache(maxsize=5)
-def _repo_info_api(clone_address: str) -> dict[str, Any] | None:
-    """Use the GitHub or GitLab API to fetch details about a repository.
-    Raise urllib.error.URLError if API request fails.
-    """
-    repo_info: dict[str, Any]
-    repo_address = clone_address.removesuffix('.git')
-    if match := re.search(r'github.com[:/]([^"]*)', repo_address, flags=re.IGNORECASE):
-        project_id = match.groups()[0].rstrip('/')
-        repo_info = json.loads(_url_get(f"https://api.github.com/repos/{project_id}"))
-        return repo_info
-
-    if match := re.search(r'codeberg.org/([^"]*)', repo_address, flags=re.IGNORECASE):
-        codeberg_repos = 'https://codeberg.org/api/v1/repos'
-        repo_info = json.loads(_url_get(f"{codeberg_repos}/{match.groups()[0]}"))
-        return repo_info
-
-    match = re.search(r'gitlab.com/([^"]*)', repo_address, flags=re.IGNORECASE)
-    if match:
-        project_id = match.groups()[0].rstrip('/').replace('/', '%2F')
-        gitlab_projects = 'https://gitlab.com/api/v4/projects'
-        repo_info = json.loads(_url_get(f"{gitlab_projects}/{project_id}?license=true"))
-        # HACK: align GitLab API response with typical GitHub api response
-        repo_info['updated_at'] = repo_info['last_activity_at']
-        repo_info['watchers_count'] = repo_info['star_count']
-        return repo_info
-
-    return None
-
-
-@functools.lru_cache
-def _spdx_license(license_id: str) -> dict[str, Any] | None:
-    for operator_ in (' OR ', ' AND ', ' WITH '):
-        # the SPDX API does not handle SPDX expressions; take a stab at it here:
-        if operator_ in license_id:
-            _note(f"- Reviewer note: nontrivial SPDX license '{license_id}'", CLR_INFO)
-            license_id = license_id.split(operator_, maxsplit=1)[0]
-            break
-    license_id = license_id.replace(' ', '-')
-    try:
-        response = _url_get(f'https://spdx.org/licenses/{license_id.strip()}.json')
-        return dict(json.loads(response))
-    except urllib.error.HTTPError:
-        return None
-
-
-def check_package(recipe: str, repo: Path) -> None:
-    """Print additional details (how it's licensed, what files, etc.)"""
-    print('\n━ Package and license:')
-    _check_package_recipe(recipe, repo)
-    _check_package_requires(recipe, repo)
-    _check_package_url(recipe, repo)
-    _check_package_manifest(recipe, repo)
-    _check_package_tags(recipe)
-    _check_licenses_in_pkg(recipe, repo)
-
-
-def check_repo_upkeep(recipe: str, repo: Path) -> None:
-    """Check the upstream repository for any issues."""
-    repo_files = list(repo.rglob('*'))
-    for repo_file in repo_files:
-        if repo_file.suffix == '.elc':
-            _fail(f"- FYI: repository shouldn't contain .elc file {repo_file.name!r}")
-        elif repo_file.name.endswith('~'):
-            _fail(f"- FYI: repository shouldn't contain backup file {repo_file.name!r}")
-        elif repo_file.name == '.DS_Store':
-            _fail(f"- FYI: repository shouldn't contain {repo_file.name!r}")
-    if repo_info := _repo_info_api(_clone_address(recipe)):
-        if repo_info.get('archived'):
-            _fail('- GitHub repository is archived')
-        if repo_info.get('created_at'):
-            created_at = repo_info.get('created_at')
-            print(f"- Created: {_render_iso_date(created_at, too_recent=27)}")
-            print(f"- Updated: {_render_iso_date(repo_info.get('updated_at'))}")
-            print(f"- Watched: {repo_info.get('watchers_count', 'N/A')}")
-
-
-def _check_package_url(recipe: str, repo: Path) -> None:
-    for file in _files_in_recipe(recipe, repo):
-        if not file.name.endswith('.el') or file.name.endswith('-pkg.el'):
-            continue
-        with file.open(encoding='utf-8', errors='replace') as stream:
-            text = stream.read()
-        # NOTE: both `URL:` and `Homepage:` work with (lm-homepage)
-        if match := re.search(r';; (URL|Homepage):[ ]*(.+)', text, flags=re.IGNORECASE):
-            url = match.groups()[1]
-            if url.startswith('http://'):
-                _fail(f"- If possible, prefer https to link to the package: {url!r}")
-            if '"' in url:
-                _fail(f"- Remove quotation marks around URL {url!r}")
-                url = url.strip('"')
-            if not _url_ok(url):
-                _fail(f"- Unreachable package URL in {file.name}: {url!r}")
-
-
-def _check_physical_layout_of_pkg() -> None:  # noqa: PLR0912
+def section_physical_layout_of_pkg() -> None:  # noqa: PLR0912
     """Parse physical layout; print Mermaid diagram if noteworthy."""
     local_providers: set[str] = set()  # (provide 'pkg-x)
     local_requires: dict[str, set[str]] = {}  # (require 'pkg-x)
@@ -521,6 +354,106 @@ def _check_physical_layout_of_pkg() -> None:  # noqa: PLR0912
         for orphan in orphans:
             print(f"  {orphan}")
         print('```')
+
+
+def section_packaging_and_license(recipe: str, repo: Path) -> None:
+    """Print additional details (how it's licensed, what files, etc.)"""
+    print('\n━ Package and license:')
+    _check_package_recipe(recipe, repo)
+    _check_package_requires(recipe, repo)
+    _check_package_url(recipe, repo)
+    _check_package_manifest(recipe, repo)
+    _check_package_tags(recipe)
+    _check_licenses_in_pkg(recipe, repo)
+
+
+def section_package_name(recipe: str, repo: Path) -> None:
+    if os.environ.get('EXIST_OK', '').lower() == 'true':
+        return
+    if _check_package_name_collision(recipe):
+        return
+    _check_package_name_overlap(recipe, repo)
+
+
+def _check_repo_upkeep(recipe: str, repo: Path) -> None:
+    """Check the upstream repository for any issues."""
+    repo_files = list(repo.rglob('*'))
+    for repo_file in repo_files:
+        if repo_file.suffix == '.elc':
+            _fail(f"- FYI: repository shouldn't contain .elc file {repo_file.name!r}")
+        elif repo_file.name.endswith('~'):
+            _fail(f"- FYI: repository shouldn't contain backup file {repo_file.name!r}")
+        elif repo_file.name == '.DS_Store':
+            _fail(f"- FYI: repository shouldn't contain {repo_file.name!r}")
+    if repo_info := _repo_info_api(_clone_address(recipe)):
+        if repo_info.get('archived'):
+            _fail('- GitHub repository is archived')
+        if repo_info.get('created_at'):
+            created_at = repo_info.get('created_at')
+            print(f"- Created: {_render_iso_date(created_at, too_recent=27)}")
+            print(f"- Updated: {_render_iso_date(repo_info.get('updated_at'))}")
+            print(f"- Watched: {repo_info.get('watchers_count', 'N/A')}")
+
+
+@functools.lru_cache(maxsize=5)
+def _check_pr_template(pr_number: str) -> bool:
+    """Validate PR template (and checklist) via GitHub API."""
+    pr_url = f"https://api.github.com/repos/melpa/melpa/pulls/{pr_number}"
+    pr_json = json.loads(_url_get(pr_url))
+    pr_created = pr_json['created_at']
+    if pr_created < '2026-05-02':
+        return True
+
+    pr_body = pr_json['body'] or ''
+    pr_template_valid = True
+    for section in (
+        "### Brief summary of what the package does",
+        "### Direct link to the package repository",
+        "### Your association with the package",
+        "### Relevant communications with the upstream package maintainer",
+        "### Checklist",
+    ):
+        if section not in pr_body:
+            _fail(f'- The PR body is missing the "{section}" section.')
+            pr_template_valid = False
+    for checklist_item in (
+        "GPL-Compatible Free Software License",
+        "CONTRIBUTING.org",
+        "public repository for 1 month or more",
+        "package-lint",
+        "byte-compiles cleanly",
+        "checkdoc",
+        "built and installed the package",
+        "LLMs were used",
+    ):
+        if checklist_item.lower() not in pr_body.lower():
+            _fail(f'- The checklist is missing the "{checklist_item}" item.')
+            pr_template_valid = False
+    if not pr_template_valid:
+        _fail(
+            "- Please restore the original pull-request template"
+            + " https://raw.githubusercontent.com/melpa/melpa/refs/heads/master/.github/PULL_REQUEST_TEMPLATE.md"
+            + " and make sure to fill out the checklist."
+        )
+    return pr_template_valid
+
+
+def _check_package_url(recipe: str, repo: Path) -> None:
+    for file in _files_in_recipe(recipe, repo):
+        if not file.name.endswith('.el') or file.name.endswith('-pkg.el'):
+            continue
+        with file.open(encoding='utf-8', errors='replace') as stream:
+            text = stream.read()
+        # NOTE: both `URL:` and `Homepage:` work with (lm-homepage)
+        if match := re.search(r';; (URL|Homepage):[ ]*(.+)', text, flags=re.IGNORECASE):
+            url = match.groups()[1]
+            if url.startswith('http://'):
+                _fail(f"- If possible, prefer https to link to the package: {url!r}")
+            if '"' in url:
+                _fail(f"- Remove quotation marks around URL {url!r}")
+                url = url.strip('"')
+            if not _url_ok(url):
+                _fail(f"- Unreachable package URL in {file.name}: {url!r}")
 
 
 def _check_package_tags(recipe: str) -> None:
@@ -742,6 +675,7 @@ def _check_package_recipe(recipe: str, repo: Path) -> None:
             return
         if '"*.el"' in recipe and ':defaults' not in recipe:
             new_recipe = ' '.join(recipe.replace('"*.el"', ':defaults').split())
+            # TODO: :defaults has to be at the beginning of the list or we will crash here
             if files == _files_in_recipe(new_recipe, repo):
                 _warn(f"- Prefer equivalent recipe: `{new_recipe}`")
                 return
@@ -771,14 +705,6 @@ def _check_package_requires(recipe: str, repo: Path) -> None:
             )
 
 
-def check_package_name(recipe: str, repo: Path) -> None:
-    if os.environ.get('EXIST_OK', '').lower() == 'true':
-        return
-    if _check_package_name_collision(recipe):
-        return
-    _check_package_name_overlap(recipe, repo)
-
-
 def _check_package_name_collision(recipe: str) -> bool:
     """Print list of same- (or too-similarly) named packages.
     Report any occurrences of invalid/reserved package names.
@@ -804,7 +730,7 @@ def _check_package_name_collision(recipe: str) -> bool:
         '^helm-source-',
     )
     if any(re.match(reserved_name, name) for reserved_name in reserved_names):
-        print('\n— Package name:')
+        print('\n━ Package name:')
         _fail(f"- Error: `{name}` is reserved\n", highlight='Error')
         return True
 
@@ -817,9 +743,9 @@ def _check_package_name_collision(recipe: str) -> bool:
     # is the package name an Emacs builtin?
     try:
         for variation in variations:
-            eval_elisp(f"(when (require '{variation} nil t) (error t))")
+            elisp_eval(f"(when (require '{variation} nil t) (error t))")
     except ChildProcessError:
-        print('\n— Package name:')
+        print('\n━ Package name:')
         _fail(f"- Error: `{variation}` is an Emacs builtin\n", highlight='Error')
         return True
 
@@ -833,7 +759,7 @@ def _check_package_name_collision(recipe: str) -> bool:
         | melpa_packages(*variations)
     )
     if too_similar:
-        print('\n— Package name:')
+        print('\n━ Package name:')
         listing = [f"- `{pkg}` exists: {url}" for pkg, url in too_similar.items()]
         _fail('\n'.join(listing))
         return True
@@ -863,7 +789,7 @@ def _check_package_name_overlap(recipe: str, repo: Path) -> bool:
     files = _files_in_recipe(recipe, repo)
     main_file = _main_file(files, recipe)
     main_file_requirements = package_requires(main_file) if main_file else set()
-    print('\n— Package name:')
+    print('\n━ Package name:')
     for pkg, url in parents.items():
         print(f"- `{pkg}` {url} is an implicit parent of `{name}`")
         pkg_short = pkg.split()[0]  # e.g. 'org (devel)' -> 'org'
@@ -874,6 +800,284 @@ def _check_package_name_overlap(recipe: str, repo: Path) -> bool:
         if conflict := next((f.name for f in files if f.stem == pkg), None):
             _fail(f"  - `{conflict}` conflicts with the `{pkg}` namespace!")
     return True
+
+
+@functools.lru_cache(maxsize=5)  # cached to avoid rate limiting
+def _pr_changed_files(pr_number: str) -> list[dict[str, Any]]:
+    """Get data from GitHub API."""
+    pr_files_url = f"https://api.github.com/repos/melpa/melpa/pulls/{pr_number}/files"
+    return list(json.loads(_url_get(pr_files_url)))
+
+
+def _extract_files_to_pkg(recipe: str, repo: Path) -> list[Path]:
+    files = [f.relative_to(repo) for f in _files_in_recipe(recipe, repo)]
+    elisp_files = [file_.name for file_ in files if file_.suffix == '.el']
+    if len(elisp_files) != len(set(elisp_files)):
+        _fail(f"Multiple .el files with the same name: {' '.join(sorted(elisp_files))}")
+        return []
+
+    shutil.rmtree(_PKG_PATH, ignore_errors=True)
+    for ii, file in enumerate(files):
+        files[ii] = _PKG_PATH / (file.name if file.name.endswith('.el') else file)
+        files[ii].parent.mkdir(parents=True, exist_ok=True)
+        # shutil.copy/copytree won't work here because file can be a file or a dir:
+        subprocess.run(['cp', '-r', str(repo / file), files[ii]], check=True)
+    return files
+
+
+def _is_recipe(recipe: str) -> bool:
+    """Validate whether the recipe looks correct.
+    >>> assert _is_recipe('(abc :repo "xyz" :fetcher github) ; abc recipe!')
+    >>> assert not _is_recipe('(a/b :repo "xyz" :fetcher github)')
+    >>> assert not _is_recipe('??')
+    """
+    try:
+        tokens = elisp_tokenize(recipe)
+    except ValueError:
+        return False
+    len_minimal_recipe = 7  # 1 for name, 2 for repo, 2 for fetcher, 2 for parens
+    if len(tokens) < len_minimal_recipe or tokens[0] != '(' or tokens[-1] != ')':
+        return False
+    if ':fetcher' not in recipe or (':repo' not in recipe and ':url' not in recipe):
+        return False
+    if not re.match(r"[A-Za-z\-]", tokens[1]):
+        return False
+    try:
+        return bool(_recipe_struct_elisp(recipe))
+    except ChildProcessError:
+        return False
+
+
+def _files_in_recipe(recipe: str, repo: Path) -> list[Path]:
+    """Return a file listing, relative to repo.
+    Raise ChildProcessError if the recipe does not work against repo.
+    >>> _files_in_recipe('(melpazoid :fetcher github :repo "xyz")', Path('melpazoid'))
+    [PosixPath('melpazoid/melpazoid.el')]
+    """
+    if not any(repo.rglob('*.el')):
+        _fail('There are no *.el files in the repo.')
+    filenames = elisp_eval(
+        f"""
+        (require 'package-build)
+        (setq package-build-working-dir "{repo.parent}")
+        (setq rcp {_recipe_struct_elisp(recipe)})
+        (send-string-to-terminal
+            (mapconcat #'car (package-build-expand-files-spec rcp t) "\n"))
+        """
+    ).split('\n')
+    files = [repo / filename for filename in filenames]
+    return sorted(file for file in files if file.exists())
+
+
+def package_name(recipe: str) -> str:
+    """Return the package's name, based on the recipe.
+    >>> package_name('(shx :files ...)')
+    'shx'
+    """
+    return elisp_tokenize(recipe)[1]
+
+
+def _main_file(files: list[Path], recipe: str) -> Path | None:
+    """Figure out the 'main' file of the recipe, per MELPA convention.
+    >>> _main_file([Path('pkg/a.el'), Path('pkg/b.el')], '(a :files ...)')
+    PosixPath('pkg/a.el')
+    >>> _main_file([Path('a.el'), Path('b.el')], '(b :files ...)')
+    PosixPath('b.el')
+    >>> _main_file([Path('a.el'), Path('a-pkg.el')], '(a :files ...)')
+    PosixPath('a-pkg.el')
+    """
+    name = package_name(recipe)
+    try:
+        return next(
+            el
+            # the code in #'package-build--build-multi-file-package that
+            # determines the 'main' file is not quite exposed but it first
+            # looks for name-pkg.el, then name-pkg.el.in, and then name.el,
+            # which happens to match sorted() order:
+            for el in sorted(files)
+            if el.name in (f"{name}-pkg.el", f"{name}-pkg.el.in", f"{name}.el")
+        )
+    except StopIteration:
+        return None
+
+
+def _write_requirements(name: str, files: list[Path]) -> None:
+    """Create a little elisp script that Docker/Podman will run as setup."""
+    with (
+        Path('_requirements.el').open('w', encoding='utf-8') as requirements_el,
+        Path('_native_deps').open('w', encoding='utf-8') as native_deps,
+    ):
+        requirements_el.write(
+            f";; {time.strftime('%Y-%m-%d')} ; helps to invalidate old build cache\n\n"
+            + ";; NOTE: emacs --script <file.el> will set `load-file-name' to <file.el>\n"
+            + ";; which can disrupt the compilation of packages that use that variable:\n"
+            + "(setq load-file-name nil)\n"
+            + ";; (setq network-security-level 'low)  ; expired certs last resort\n"
+            + "(require 'package)\n"
+            + "(package-initialize)\n"
+            + """(add-to-list 'package-archives '("melpa" . "http://melpa.org/packages/"))\n"""
+            + "(package-refresh-contents)\n"
+            + "(setq package-install-upgrade-built-in t)\n"
+            + "(package-install 'pkg-info)\n"
+            + "(package-install 'package-lint)\n"
+        )
+        if name.startswith('mu4e-'):
+            native_deps.write('mu4e ')
+        requirements_override: set[str] = set()  # for developer use
+        for req in package_requires(*files) | requirements_override:
+            req_, *version_maybe = req.split()
+            version = version_maybe[0].strip('"') if version_maybe else 'N/A'
+            if req_ == 'emacs':
+                continue
+            if '"' in req_:  # common failure mode: misplaced quotation marks
+                _fail(f"- Package names should not be quoted: `{req}`")
+                continue
+            if req_ == 'marginalia':
+                _fail(
+                    "- Don't require marginalia: https://github.com/minad/marginalia#adding-custom-annotators-or-classifiers"
+                )
+            # always install the latest available version of the dependency.
+            requirements_el.write(
+                f'\n(message "Installing {req_} {version} or later")\n'
+                + f"(ignore-errors (package-install (cadr (assq '{req_} package-archive-contents))))\n"
+            )
+
+            if req_ == 'vterm':
+                native_deps.write("cmake libvterm-dev ")
+                requirements_el.write('(setq vterm-always-compile-module t)\n')
+                requirements_el.write('(vterm-module-compile)\n')
+            if req_ == 'forge':
+                native_deps.write('git ')
+
+
+def package_requires(*files: Path) -> set[str]:
+    """Return (downcased) requirements given a listing of files.
+    If a recipe is given, use it to determine which file is the main file;
+    otherwise scan every .el file for requirements.
+    """
+    reqs: set[str] = set()
+    for file_ in (f for f in files if f.is_file()):
+        file_contents = file_.read_text(encoding='utf-8', errors='replace')
+        try:
+            if file_.name.endswith('-pkg.el'):
+                reqs = reqs.union(_reqs_from_pkg_el(file_contents))
+            elif file_.name.endswith('.el'):
+                reqs = reqs.union(_reqs_from_el_file(file_contents))
+        except ValueError as err:
+            _fail(f"<!-- Couldn't parse requirements in {file_.name}: {err} -->")
+    return reqs
+
+
+def _reqs_from_pkg_el(pkg_el_text: str) -> set[str]:
+    """Pull the requirements out of a -pkg.el file.
+    >>> sorted(_reqs_from_pkg_el(
+    ...   '''(define-package "x" "1.2" "A pkg." '(a (b "31.5")))'''))
+    ['a', 'b "31.5"']
+    """
+    # TODO: fails if EXTRA-PROPERTIES args were given to #'define-package
+    reqs = ' '.join(elisp_tokenize(pkg_el_text)[5:-1])
+    reqs = reqs[reqs.find("' (") + 2 :]
+    reqs = reqs[: reqs.find(') )') + 3]
+    return {
+        req.replace(')', '').strip().lower()
+        for req in re.split('[()]', reqs)
+        if req.strip()
+    }
+
+
+def _reqs_from_el_file(el_file_text: str) -> set[str]:
+    r"""Use shlex to pull the requirements out of an elisp file.
+    >>> _reqs_from_el_file(';; package-requires: ((emacs "24.4"))')
+    {'emacs "24.4"'}
+    >>> sorted(_reqs_from_el_file(';; Package-Requires: ((emacs "27.1") websocket f)'))
+    ['emacs "27.1"', 'f', 'websocket']
+    >>> sorted(_reqs_from_el_file('Package-Requires: ((emacs "29.1")\n(calfw "2.0"))'))
+    ['calfw "2.0"', 'emacs "29.1"']
+    """
+    if not (match := re.search('package-requires:', el_file_text, re.IGNORECASE)):
+        return set()
+    lexer = shlex.shlex(el_file_text[match.end() :])
+    lexer.quotes = '"'
+    lexer.commenters = ''
+    lexer.whitespace += ';'
+    lexer.wordchars += "':-"
+    tokens = []
+    parens_depth = 0
+    for tok in lexer:
+        tokens.append(tok)
+        parens_depth += tok == '('
+        parens_depth -= tok == ')'
+        if parens_depth <= 0:
+            break
+    assert tokens[0] == '(' and tokens[-1] == ')', tokens
+    substring = ' '.join(tokens[1:-1])
+    return {
+        x.group().lower().replace('( ', '').replace(' )', '')
+        for x in re.finditer(r'\( [^()]+ \)|[a-z]+', substring)
+    }
+
+
+@functools.lru_cache(maxsize=5)
+def _repo_info_api(clone_address: str) -> dict[str, Any] | None:
+    """Use the GitHub or GitLab API to fetch details about a repository.
+    Raise urllib.error.URLError if API request fails.
+    """
+    repo_info: dict[str, Any]
+    repo_address = clone_address.removesuffix('.git')
+    if match := re.search(r'github.com[:/]([^"]*)', repo_address, flags=re.IGNORECASE):
+        project_id = match.groups()[0].rstrip('/')
+        repo_info = json.loads(_url_get(f"https://api.github.com/repos/{project_id}"))
+        return repo_info
+
+    if match := re.search(r'codeberg.org/([^"]*)', repo_address, flags=re.IGNORECASE):
+        codeberg_repos = 'https://codeberg.org/api/v1/repos'
+        repo_info = json.loads(_url_get(f"{codeberg_repos}/{match.groups()[0]}"))
+        return repo_info
+
+    match = re.search(r'gitlab.com/([^"]*)', repo_address, flags=re.IGNORECASE)
+    if match:
+        project_id = match.groups()[0].rstrip('/').replace('/', '%2F')
+        gitlab_projects = 'https://gitlab.com/api/v4/projects'
+        repo_info = json.loads(_url_get(f"{gitlab_projects}/{project_id}?license=true"))
+        # HACK: align GitLab API response with typical GitHub api response
+        repo_info['updated_at'] = repo_info['last_activity_at']
+        repo_info['watchers_count'] = repo_info['star_count']
+        return repo_info
+
+    return None
+
+
+@functools.lru_cache
+def _spdx_license(license_id: str) -> dict[str, Any] | None:
+    for operator_ in (' OR ', ' AND ', ' WITH '):
+        # the SPDX API does not handle SPDX expressions; take a stab at it here:
+        if operator_ in license_id:
+            _note(f"- Reviewer note: nontrivial SPDX license '{license_id}'", CLR_INFO)
+            license_id = license_id.split(operator_, maxsplit=1)[0]
+            break
+    license_id = license_id.replace(' ', '-')
+    try:
+        response = _url_get(f'https://spdx.org/licenses/{license_id.strip()}.json')
+        return dict(json.loads(response))
+    except urllib.error.HTTPError:
+        return None
+
+
+def _default_recipe(recipe: str) -> str:
+    """Simplify the given recipe by removing ':files'.
+    >>> _default_recipe('(recipe :fetcher hg :repo "a/b" :branch na :files ("*.el"))')
+    '(recipe :fetcher hg :repo "a/b" :branch na)'
+    >>> _default_recipe('(recipe :fetcher hg :url "a/b")')
+    '(recipe :fetcher hg :url "a/b")'
+    """
+    tokens = elisp_tokenize(recipe)
+    fetcher = tokens.index(':fetcher')
+    repo = tokens.index(':repo' if ':repo' in tokens else ':url')
+    indices = [1, fetcher, fetcher + 1, repo, repo + 1]
+    if ':branch' in tokens:
+        branch = tokens.index(':branch')
+        indices += [branch, branch + 1]
+    return '(' + ' '.join(operator.itemgetter(*indices)(tokens)) + ')'
 
 
 @functools.lru_cache
@@ -950,61 +1154,13 @@ def melpa_packages(*keywords: str) -> dict[str, str]:
     }
 
 
-def check_melpa_recipe(recipe: str) -> None:
-    """Check a MELPA recipe."""
-    _return_code(0)
-    with tempfile.TemporaryDirectory() as tmpdir:
-        # package-build prefers the directory to be named after the package:
-        repo = Path(tmpdir) / package_name(recipe)
-        clone_address = _clone_address(recipe)
-        if local_repo := _local_repo():
-            print(f"Using local repository at {local_repo}")
-            shutil.copytree(local_repo, repo)
-            check_containerized_build(recipe, repo)
-            check_package(recipe, repo)
-            check_package_name(recipe, repo)
-            _check_physical_layout_of_pkg()
-        else:
-            _clone(clone_address, repo, _branch(recipe), _fetcher(recipe))
-            check_containerized_build(recipe, repo)
-            check_package(recipe, repo)
-            check_package_name(recipe, repo)
-            _check_physical_layout_of_pkg()
-            check_repo_upkeep(recipe, repo)
-
-
-def check_license(recipe: str) -> None:
-    """Check *only* the license for a MELPA recipe."""
-    # TODO: DRY up wrt check_melpa_recipe
-    _return_code(0)
-    with tempfile.TemporaryDirectory() as tmpdir:
-        # package-build prefers the directory to be named after the package:
-        repo = Path(tmpdir) / package_name(recipe)
-        clone_address = _clone_address(recipe)
-        if local_repo := _local_repo():
-            print(f"Using local repository at {local_repo}")
-            shutil.copytree(local_repo, repo)
-            _extract_files_to_pkg(recipe, repo)
-            _check_licenses_in_pkg(recipe, repo)
-        else:
-            _clone(clone_address, repo, _branch(recipe), _fetcher(recipe))
-            _extract_files_to_pkg(recipe, repo)
-            _check_licenses_in_pkg(recipe, repo)
-
-
 def _fetcher(recipe: str) -> str:
     """Get the 'fetcher' property from a recipe.
     >>> _fetcher('(recipe :repo a/b :fetcher hg)')
     'hg'
     """
-    tokenized_recipe = _tokenize_expression(recipe)
+    tokenized_recipe = elisp_tokenize(recipe)
     return tokenized_recipe[tokenized_recipe.index(':fetcher') + 1]
-
-
-def _local_repo() -> Path | None:
-    if not os.environ.get('LOCAL_REPO'):
-        return None
-    return Path.expanduser(Path(os.environ['LOCAL_REPO']))
 
 
 def _clone(repo: str, into: Path, branch: str | None, fetcher: str) -> None:
@@ -1044,67 +1200,10 @@ def _branch(recipe: str) -> str | None:
     'develop'
     >>> assert _branch('(shx ...)') is None
     """
-    tokenized_recipe = _tokenize_expression(recipe)
+    tokenized_recipe = elisp_tokenize(recipe)
     if ':branch' not in tokenized_recipe:
         return None
     return tokenized_recipe[tokenized_recipe.index(':branch') + 1].strip('"')
-
-
-def check_melpa_pr(pr_url: str) -> None:
-    """Check a PR on MELPA."""
-    _return_code(0)
-    match = re.match(MELPA_PR, pr_url)
-    assert match
-    _check_pr_template(pr_number=match.groups()[0])
-    changed_files = _pr_changed_files(pr_number=match.groups()[0])
-
-    for changed_file in changed_files:
-        filename = changed_file['filename']
-        if not filename.startswith('recipes/'):
-            _note(f"Skipping {filename} (file is not in ./recipes/)")
-            continue
-
-        if changed_file['status'] == 'removed':
-            _note(f"Skipping {filename} (file was removed in this PR)")
-            continue
-
-        recipe = _url_get_cached(changed_file['raw_url'])
-        if Path(filename).name != package_name(recipe):
-            _fail(f"'{filename}' does not match '{package_name(recipe)}'")
-            continue
-
-        try:
-            _recipe_struct_elisp(recipe)
-        except ChildProcessError as err:
-            _fail(f"Invalid recipe in PR `{recipe.strip()}`: {err}")
-            continue
-
-        with tempfile.TemporaryDirectory() as tmpdir:
-            # package-build prefers the directory to be named after the package:
-            repo = Path(tmpdir) / package_name(recipe)
-            try:
-                _clone(
-                    _clone_address(recipe),
-                    into=repo,
-                    branch=_branch(recipe),
-                    fetcher=_fetcher(recipe),
-                )
-            except subprocess.CalledProcessError:
-                _fail(f"Failed to clone {recipe!r}")
-                continue
-
-            check_containerized_build(recipe, repo)
-            check_package(recipe, repo)
-            check_package_name(recipe, repo)
-            _check_physical_layout_of_pkg()
-            print('\n<!-- PR reviewer footnotes:')
-            _note(f"{_prettify_recipe(recipe)}", CLR_INFO, ':[^ ]+')
-            check_repo_upkeep(recipe, repo)
-            if reminder_json := os.environ.get('MELPAZOID_REMINDERS'):
-                for pattern, reminder in json.loads(reminder_json).items():
-                    if re.search(pattern, recipe):
-                        _note(f"- REMINDER: {reminder}", CLR_INFO)
-            print('-->\n')
 
 
 def _render_iso_date(date: str | None, too_recent: int = 0) -> str:
@@ -1129,56 +1228,6 @@ def _render_iso_date(date: str | None, too_recent: int = 0) -> str:
     return f"{dt:%Y/%b/%d} {dt:%I:%M %p} ({x_days_ago})"
 
 
-@functools.lru_cache(maxsize=5)  # cached to avoid rate limiting
-def _pr_changed_files(pr_number: str) -> list[dict[str, Any]]:
-    """Get data from GitHub API."""
-    pr_files_url = f"https://api.github.com/repos/melpa/melpa/pulls/{pr_number}/files"
-    return list(json.loads(_url_get(pr_files_url)))
-
-
-@functools.lru_cache(maxsize=5)
-def _check_pr_template(pr_number: str) -> bool:
-    """Validate PR template (and checklist) via GitHub API."""
-    pr_url = f"https://api.github.com/repos/melpa/melpa/pulls/{pr_number}"
-    pr_json = json.loads(_url_get(pr_url))
-    pr_created = pr_json['created_at']
-    if pr_created < '2026-05-02':
-        return True
-
-    pr_body = pr_json['body'] or ''
-    pr_template_valid = True
-    for section in (
-        "### Brief summary of what the package does",
-        "### Direct link to the package repository",
-        "### Your association with the package",
-        "### Relevant communications with the upstream package maintainer",
-        "### Checklist",
-    ):
-        if section not in pr_body:
-            _fail(f'- The PR body is missing the "{section}" section.')
-            pr_template_valid = False
-    for checklist_item in (
-        "GPL-Compatible Free Software License",
-        "CONTRIBUTING.org",
-        "public repository for 1 month or more",
-        "package-lint",
-        "byte-compiles cleanly",
-        "checkdoc",
-        "built and installed the package",
-        "LLMs were used",
-    ):
-        if checklist_item.lower() not in pr_body.lower():
-            _fail(f'- The checklist is missing the "{checklist_item}" item.')
-            pr_template_valid = False
-    if not pr_template_valid:
-        _fail(
-            "- Please restore the original pull-request template"
-            + " https://raw.githubusercontent.com/melpa/melpa/refs/heads/master/.github/PULL_REQUEST_TEMPLATE.md"
-            + " and make sure to fill out the checklist."
-        )
-    return pr_template_valid
-
-
 def _prettify_recipe(recipe: str) -> str:
     # re: formatting see https://github.com/melpa/melpa/pull/8072
     return ' '.join(recipe.split()).replace(' :', '\n    :')
@@ -1193,7 +1242,7 @@ def _clone_address(recipe: str) -> str:
     >>> _clone_address('(pmdm :fetcher hg :url "https://hg.serna.eu/emacs/pmdm")')
     'https://hg.serna.eu/emacs/pmdm'
     """
-    clone_address = eval_elisp(
+    clone_address = elisp_eval(
         f"""
         (require 'package-recipe)
         (send-string-to-terminal
@@ -1213,7 +1262,7 @@ def _recipe_struct_elisp(recipe: str) -> str:
     name = package_name(recipe)
     with tempfile.TemporaryDirectory() as tmpdir:
         (Path(tmpdir) / name).write_text(recipe, 'utf-8')
-        return eval_elisp(
+        return elisp_eval(
             f"""
             (require 'package-build)
             (require 'package-recipe)
@@ -1223,11 +1272,35 @@ def _recipe_struct_elisp(recipe: str) -> str:
         )
 
 
-def eval_elisp(script: str) -> str:
+def elisp_tokenize(expression: str) -> list[str]:
+    """Turn an elisp expression into a list of tokens.
+    Raise ValueError if the expression can't be parsed.
+    >>> elisp_tokenize('(shx :repo "riscy/xyz" :fetcher github) ; comment')
+    ['(', 'shx', ':repo', '"riscy/xyz"', ':fetcher', 'github', ')']
+    """
+    lexer = shlex.shlex(expression)
+    lexer.quotes = '"'
+    lexer.commenters = ';'
+    lexer.wordchars = lexer.wordchars + "':-"
+    tokens = list(lexer)
+    unbalanced_parens = 0
+    for t in tokens:
+        if t == '(':
+            unbalanced_parens += 1
+        if t == ')':
+            unbalanced_parens -= 1
+            if unbalanced_parens < 0:
+                break
+    if unbalanced_parens == 0:
+        return tokens
+    raise ValueError(f"Unbalanced expression: {expression}")
+
+
+def elisp_eval(script: str) -> str:
     """Run an elisp script in a package-build context.
-    >>> eval_elisp('(send-string-to-terminal "Hello world")')
+    >>> elisp_eval('(send-string-to-terminal "Hello world")')
     'Hello world'
-    >>> eval_elisp("(require 'package-build) (require 'package-recipe)")
+    >>> elisp_eval("(require 'package-build) (require 'package-recipe)")
     ''
     """
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -1260,75 +1333,6 @@ def _package_build_files() -> dict[str, str]:
             'package-recipe.el',
         ]
     }
-
-
-def _check_loop() -> None:
-    """Check MELPA recipes and pull requests in a loop."""
-    targets = _fetch_targets()
-    for target in targets:
-        try:
-            start = time.perf_counter()
-            if is_recipe(target):
-                _note(f"<!-- Checking recipe: {_prettify_recipe(target)} -->")
-                check_melpa_recipe(target)
-            elif re.match(MELPA_PR, target):
-                _note(f"<!-- Checking pull request: {target} -->")
-                check_melpa_pr(target)
-            if _return_code() != 0:
-                _fail(f'<!-- Failed in {time.perf_counter() - start:.2f}s -->')
-            else:
-                _note(f'<!-- Finished in {time.perf_counter() - start:.2f}s -->')
-        except KeyboardInterrupt:  # noqa: PERF203
-            breakpoint()  # noqa: T100
-
-
-def _fetch_targets() -> Iterator[str]:
-    """Repeatedly yield PR URL's."""
-    previous_target = None
-    if shutil.which('pbpaste'):
-        print('Monitoring the clipboard for recipes and PRs...')
-    while True:
-        if shutil.which('pbpaste'):
-            possible_target = subprocess.check_output('pbpaste').decode()
-        else:
-            possible_target = input("Enter recipe or URL for MELPA PR: ")
-        target = None
-        if melpa_pr_url_match := re.match(MELPA_PR, possible_target):
-            target = melpa_pr_url_match.string[: melpa_pr_url_match.end()]
-        elif is_recipe(possible_target):
-            target = _prettify_recipe(possible_target)
-        elif '/melpa/recipes/' in possible_target and Path(possible_target).is_file():
-            possible_target_text = Path(possible_target.strip()).read_text()
-            if is_recipe(possible_target_text):
-                target = _prettify_recipe(possible_target_text)
-        if target and target != previous_target:
-            previous_target = target
-            yield target
-        time.sleep(1)
-
-
-def _argparse_target(target: str) -> str:
-    """For near-term backward compatibility this parser just sets env vars."""
-    if re.match(MELPA_PR, target):
-        os.environ['MELPA_PR_URL'] = target
-    elif Path(target).is_file():
-        potential_recipe = Path(target).read_text('utf-8')
-        if not is_recipe(potential_recipe):
-            raise argparse.ArgumentTypeError(f"{target!r} contains an invalid recipe")
-        os.environ['RECIPE'] = potential_recipe
-    elif Path(target).is_dir():
-        os.environ['LOCAL_REPO'] = target
-    else:
-        raise argparse.ArgumentTypeError(f"{target!r} must be a MELPA PR or local path")
-    return target
-
-
-def _argparse_recipe(recipe: str) -> str:
-    """For near-term backward compatibility this parser just sets env vars."""
-    if not is_recipe(recipe):
-        raise argparse.ArgumentTypeError(f"{recipe!r} must be a valid MELPA recipe")
-    os.environ['RECIPE'] = recipe
-    return recipe
 
 
 def _url_get(url: str, retry: int = 3) -> str:
@@ -1382,29 +1386,38 @@ def _url_ok(url: str) -> bool:
         return False
 
 
-def _main() -> None:
-    parser = argparse.ArgumentParser()
-    target_help = 'a recipe, a path to a recipe or package, or a MELPA PR URL'
-    parser.add_argument('target', help=target_help, nargs='?', type=_argparse_target)
-    parser.add_argument('--license', help='only check licenses', action='store_true')
-    parser.add_argument('--recipe', help='a valid MELPA recipe', type=_argparse_recipe)
-    pargs = parser.parse_args()
-
-    if pargs.license:
-        if not os.environ.get('RECIPE'):
-            _fail('Set a recipe using `target` or with: [--recipe RECIPE]')
-            return
-        check_license(os.environ['RECIPE'])
-    elif 'MELPA_PR_URL' in os.environ:
-        check_melpa_pr(os.environ['MELPA_PR_URL'])
-    elif 'RECIPE' in os.environ:
-        check_melpa_recipe(os.environ['RECIPE'])
-    elif 'LOCAL_REPO' in os.environ:
-        _fail('Set a recipe with: [--recipe RECIPE]')
+def _note(message: str, color: str = '', highlight: str = '') -> None:
+    """Print a note, possibly in color, possibly highlighting specific text."""
+    clr_off = CLR_OFF if color else ''
+    if highlight:
+        print(re.sub(f"({highlight})", f"{color}\\g<1>{clr_off}", message))
     else:
-        _check_loop()
+        print(f"{color}{message}{clr_off}")
+
+
+def _fail(message: str, highlight: str = '') -> None:
+    _note(message, CLR_ERROR, highlight)
+    _return_code(2)
+
+
+def _warn(message: str, highlight: str = '') -> None:
+    _note(message, CLR_WARN, highlight)
+    if _WARN_IS_ERROR:
+        _return_code(2)
+
+
+def _return_code(return_code: int | None = None) -> int:
+    """Return (and optionally set) the current return code.
+    If return_code matches env var EXPECT_ERROR, return 0 --
+    this is useful for running CI checks on melpazoid itself.
+    """
+    global _RETURN_CODE  # noqa: PLW0603
+    if return_code is not None:
+        _RETURN_CODE = return_code
+    expect_error = int(os.environ.get('EXPECT_ERROR', '0'))
+    return 0 if expect_error == _RETURN_CODE else _RETURN_CODE
 
 
 if __name__ == '__main__':
-    _main()
+    main()
     sys.exit(_return_code())
