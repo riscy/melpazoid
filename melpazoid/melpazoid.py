@@ -678,7 +678,7 @@ def _check_license_repo_tree(repo: Path) -> str:
 
 def _check_text_for_license(text: str) -> str | None:
     """Check the given text for license data.
-    >>> _check_text_for_license('SPDX-License-Identifier: ISC')
+    >>> _check_text_for_license('SPDX-License-Identifier: ISC')  # uses wider internet
     'ISC License'
     >>> _check_text_for_license('This program is free software: you can redistribute it')
     'GPL*'
@@ -880,7 +880,7 @@ def _check_package_name_overlap(recipe: str, repo: Path) -> bool:
 def emacsattic_packages(*keywords: str) -> dict[str, str]:
     """(Obsolete) packages on Emacsattic matching 'keywords'.
     q.v. https://github.com/melpa/melpa/pull/8621#issuecomment-1616925395
-    >>> emacsattic_packages('sos')
+    >>> emacsattic_packages('sos')  # uses wider internet
     {'sos': 'https://github.com/emacsattic/sos'}
     """
     packages = {kw: f"https://github.com/emacsattic/{kw}" for kw in keywords}
@@ -890,7 +890,7 @@ def emacsattic_packages(*keywords: str) -> dict[str, str]:
 @functools.lru_cache
 def emacswiki_packages(*keywords: str) -> dict[str, str]:
     """Packages on emacswiki.org mirror matching 'keywords'.
-    >>> emacswiki_packages('rss')
+    >>> emacswiki_packages('rss')  # uses wider internet
     {'rss': 'https://github.com/emacsmirror/emacswiki.org/blob/master/rss.el'}
     """
     packages = {}
@@ -918,7 +918,7 @@ def emacsmirror_packages() -> dict[str, str]:
 @functools.lru_cache
 def elpa_packages(*keywords: str) -> dict[str, str]:
     """ELPA packages matching keywords.
-    >>> elpa_packages('git-modes')
+    >>> elpa_packages('git-modes')  # uses wider internet
     {'git-modes (nongnu)': 'https://elpa.nongnu.org/nongnu/git-modes.html'}
     >>> sorted(elpa_packages('ivy'))
     ['ivy', 'ivy (devel)']
@@ -937,7 +937,7 @@ def elpa_packages(*keywords: str) -> dict[str, str]:
 @functools.lru_cache
 def melpa_packages(*keywords: str) -> dict[str, str]:
     """MELPA packages matching keywords.
-    >>> melpa_packages('highlight-symbol')
+    >>> melpa_packages('highlight-symbol')  # uses wider internet
     {'highlight-symbol': 'https://melpa.org/#/highlight-symbol'}
     """
     # q.v. 'http://melpa.org/archive.json'

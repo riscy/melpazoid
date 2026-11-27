@@ -27,6 +27,6 @@ image: _requirements.el _native_deps
 test-melpazoid:
 	rm -rf _requirements.el
 	$(RUNNER) mypy --strict --non-interactive --install-types melpazoid
-	$(RUNNER) pytest --doctest-modules --durations=5
+	$(RUNNER) python -m pytest -m 'not wider_internet' --durations=5
 	$(RUNNER) ruff check . --extend-select=ISC001
 	$(RUNNER) ruff format --check .

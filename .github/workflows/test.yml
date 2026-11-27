@@ -8,7 +8,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - uses: actions/checkout@v6
+    - uses: actions/checkout@v7
 
     - name: Install uv
       uses: astral-sh/setup-uv@v9.0.0
@@ -17,20 +17,20 @@ jobs:
 
     - name: Install Emacs
       run: |
-        sudo apt-get install emacs
+        sudo apt-get update && sudo apt-get install emacs mercurial
         emacs --version
 
     - name: Test
       run: make test-melpazoid
 
     - name: Test 'shx' Pull Request  # a small package with few dependencies
-      env:  
+      env:
         CI_BRANCH: main    # always build the main branch for this repo
         EXIST_OK: true     # we expect that it already exists on MELPA
       run: MELPA_PR_URL=https://github.com/melpa/melpa/pull/4749 make
 
     - name: Test 'kanban' Recipe  # notably this is a Mercurial recipe
-      env:  
+      env:
         CI_BRANCH: default # always build the default branch on this repo
         EXPECT_ERROR: 2    # we expect it to have some nags
       run: RECIPE='(kanban :fetcher hg :url "https://hg.sr.ht/~arnebab/kanban.el")' make

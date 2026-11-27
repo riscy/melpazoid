@@ -53,3 +53,7 @@ ignore = [
   'ISC003',
   'Q000',
 ]
+
+[tool.pytest.ini_options]
+markers = ['wider_internet: test requires internet access beyond GitHub']
+addopts = "--doctest-modules --durations=5"
