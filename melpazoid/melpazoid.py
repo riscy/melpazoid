@@ -694,11 +694,11 @@ def _check_text_for_license(text: str) -> str | None:
             return None
         if license_id == 'GPL-2.0-only':
             # Use GPL-2.0-or-later, GPL-3.0-only, or GPL-3.0-or-later.
-            _fail(f"- {license_id} is incompatible with MELPA, use GPL-2.0-or-later")
+            _fail(f"- MELPA does not accept `{license_id}`; use `GPL-2.0-or-later`")
         if license_.get('isDeprecatedLicenseId'):
-            _fail(f"- Deprecated license: {license_id}")
+            _fail(f"- Deprecated license: `{license_id}`")
         if not license_.get('isFsfLibre'):
-            _fail(f"- Possible non-free/libre license: {license_id}")
+            _fail(f"- Possible non-free/libre license: `{license_id}`")
         return str(license_['name'])
 
     # crude fallback if no SPDX identifier found:
