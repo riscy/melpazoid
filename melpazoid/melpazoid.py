@@ -1100,8 +1100,8 @@ def check_melpa_pr(pr_url: str) -> None:
             print('\n<!-- PR reviewer footnotes:')
             _note(f"{_prettify_recipe(recipe)}", CLR_INFO, ':[^ ]+')
             check_repo_upkeep(recipe, repo)
-            if os.environ.get('REMINDERS'):
-                for pattern, reminder in json.loads(os.environ['MELPA_REMINDER']):
+            if reminder_json := os.environ.get('MELPAZOID_REMINDERS'):
+                for pattern, reminder in json.loads(reminder_json).items():
                     if re.search(pattern, recipe):
                         _note(f"- REMINDER: {reminder}", CLR_INFO)
             print('-->\n')
@@ -1123,7 +1123,7 @@ def _render_iso_date(date: str | None, too_recent: int = 0) -> str:
         x_days_ago = f"{days_ago} days ago"
     if too_recent and days_ago < too_recent:
         n_days_ago = f"{days_ago} {'days' if days_ago != 1 else 'day'}"
-        if template := os.environ.get('MELPA_TOO_RECENT', 'Repo existed for %s days'):
+        if template := os.environ.get('MELPAZOID_TOO_RECENT', 'Repo age: %d days'):
             _warn(' '.join(template.split('\n')).strip() % n_days_ago)
     dt = dt.astimezone(tz=None)
     return f"{dt:%Y/%b/%d} {dt:%I:%M %p} ({x_days_ago})"
