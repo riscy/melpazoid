@@ -463,6 +463,8 @@ def _check_package_url(recipe: str, repo: Path) -> None:
         # NOTE: both `URL:` and `Homepage:` work with (lm-homepage)
         if match := re.search(r';; (URL|Homepage):[ ]*(.+)', text, flags=re.IGNORECASE):
             url = match.groups()[1]
+            if url.startswith('http://'):
+                _fail(f"- If possible, prefer https to link to the package: {url!r}")
             if '"' in url:
                 _fail(f"- Remove quotation marks around URL {url!r}")
                 url = url.strip('"')
@@ -1360,6 +1362,7 @@ def _url_get_cached(url: str) -> str:
 
 @functools.cache
 def _url_ok(url: str) -> bool:
+    """Is this URL valid and publicly accessible?"""
     if not url.startswith(('http://', 'https://')):
         raise ValueError(url)
     if ' ' in url or not url.isprintable():
