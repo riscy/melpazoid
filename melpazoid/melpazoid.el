@@ -233,6 +233,40 @@ a Docker container, e.g. kellyk/emacs does not include the .el files."
        (not (lm-maintainers))
        (melpazoid--annotate-line "FYI only: To get `(lm-maintainers)` to work, write `;; Maintainer: Your Name <email/url/@handle>`")))
 
+(defun melpazoid-section-forward-declarations ()
+  "Section covering correctness of forward declarations."
+  ;; forward declaring private functions and variables from an external source:
+  (let* ((main-file-el (melpazoid--package-lint-main-file))
+         (main-file-base
+          (and main-file-el
+               (string-trim-right (file-name-base main-file-el) "-mode"))))
+    (when main-file-base
+      (melpazoid--flag
+       "(declare-function \\([^[:space:]\n]+--[^[:space:]\n]+\\)"
+       "`declare-function` on external private function: compiler won't see breaking changes"
+       nil nil nil nil main-file-base)
+      (melpazoid--flag
+       "(defvar \\([^[:space:]\n]+--[^[:space:]\n)]+\\)"
+       "`defvar` on external private variable: compiler won't see breaking changes"
+       nil nil nil nil main-file-base)))
+  ;; forward declaring functions from a file that is already loaded:
+  (goto-char (point-min))
+  (while (re-search-forward "^(require[ \t\n]+'\\([^ \t\n)]+\\))" nil t)
+    (let ((dependency (match-string-no-properties 1)))
+      (melpazoid--flag
+       (format
+        "^(declare-function \\([^[:space:]\n]+\\) \"\\(?:ext:\\)?%s\\(?:[.]el\\)?\""
+        (regexp-quote dependency))
+       (format "Forward declaration may be unneeded given `(require '%s)`" dependency))))
+  (goto-char (point-min))
+  (unless (equal melpazoid--pending "")
+    (setq melpazoid--pending
+          (format
+           "\n━ `%s` forward declarations:\n```\n%s```\n"
+           (buffer-name)
+           melpazoid--pending))
+    (melpazoid-commit-pending)))
+
 (defun melpazoid-check-commentary ()
   "Check the commentary."
   (require 'lisp-mnt)
@@ -449,11 +483,10 @@ a Docker container, e.g. kellyk/emacs does not include the .el files."
   "If a search for REGEXP passes, flag it with MSG.
 If REGEXP defines any groups, group 1's position is reported.
 If NO-SMART-SPACE is nil, use smart spaces -- i.e. replace all
-SPC characters in REGEXP with [[:space:]]+.  If INCLUDE-COMMENTS
+SPC characters in REGEXP with [[:space:]\n]+.  If INCLUDE-COMMENTS
 then also scan comments for REGEXP; similar for INCLUDE-STRINGS.
 CASE-INSENSITIVE determines the case-sensitivity of the matches.
 Matches with EXCLUDE-PATTERN will not be included."
-  ;; use \s- instead of smart-space??
   (unless no-smart-space
     (setq regexp (replace-regexp-in-string " " "[[:space:]\n]+" regexp)))
   (save-excursion
@@ -563,6 +596,9 @@ OBJECTS are objects to interpolate into the string using `format'."
       (melpazoid-section-miscellaneous))
     (dolist (filename filenames nil)
       (melpazoid-section-check-declare filename))
+    (dolist (filename filenames nil)
+      (set-buffer (find-file filename))
+      (melpazoid-section-forward-declarations))
     (dolist (filename filenames nil)
       (melpazoid-section-checkdoc filename))
 
