@@ -16,13 +16,13 @@
 
 ;;; Code:
 
-;; NOTE: avoid top-level "require"s - these can influence `melpazoid-byte-compile'
+;; NOTE: avoid top-level "require"s - these can influence `melpazoid-section-byte-compile'
 
 (defconst melpazoid-buffer "*melpazoid*" "Name of the melpazoid buffer.")
 (defvar melpazoid-can-modify-buffers nil "Whether melpazoid can modify buffers.")
 (defvar melpazoid--pending "" "Text that will (maybe) be appended to the report.")
 
-(defun melpazoid-byte-compile (filename)
+(defun melpazoid-section-byte-compile (filename)
   "Wrapper for running `byte-compile-file' against FILENAME."
   (melpazoid-insert "\n━ `%s` with byte-compile using Emacs %s:"
                     (file-name-nondirectory filename)
@@ -74,7 +74,7 @@ affect the output of `byte-compile-file'."
 
 (defvar checkdoc-proper-noun-list)
 (defvar checkdoc-verb-check-experimental-flag)
-(defun melpazoid-checkdoc (filename)
+(defun melpazoid-section-checkdoc (filename)
   "Wrapper for running `checkdoc-file' against FILENAME."
   (require 'checkdoc)
   (melpazoid-insert "\n━ `%s` with checkdoc using Emacs %s (fix *within reason*):"
@@ -103,7 +103,7 @@ affect the output of `byte-compile-file'."
 (declare-function package-lint-current-buffer "ext:package-lint.el" t t)
 (declare-function pkg-info-format-version "ext:pkg-info.el" t t)
 (declare-function pkg-info-package-version "ext:pkg-info.el" t t)
-(defun melpazoid-package-lint ()
+(defun melpazoid-section-package-lint ()
   "Wrapper for running `package-lint' against the current buffer."
   (require 'package)
   (add-to-list 'package-archives '("melpa" . "http://melpa.org/packages/"))
@@ -167,7 +167,7 @@ affect the output of `byte-compile-file'."
       nil)
      (t package-main))))
 
-(defun melpazoid-check-declare (filename)
+(defun melpazoid-section-check-declare (filename)
   "Wrapper for `check-declare' against FILENAME.
 NOTE: this sometimes backfires when running checks automatically inside
 a Docker container, e.g. kellyk/emacs does not include the .el files."
@@ -186,12 +186,12 @@ a Docker container, e.g. kellyk/emacs does not include the .el files."
       (melpazoid-insert "```")
       (melpazoid-commit-pending))))
 
-(defun melpazoid-check-experimentals ()
-  "Run miscs checker."
+(defun melpazoid-section-miscellaneous ()
+  "Section covering miscellaneous melpazoid checks."
   (melpazoid-check-maintainers)
   (melpazoid-check-commentary)
   (melpazoid-check-sharp-quotes)
-  (melpazoid-check-misc)
+  (melpazoid-check-common)
   (melpazoid-check-theme)
 
   (unless (equal melpazoid--pending "")
@@ -277,171 +277,176 @@ a Docker container, e.g. kellyk/emacs does not include the .el files."
 
 (defun melpazoid-check-sharp-quotes ()
   "Check for missing sharp quotes."
-  (melpazoid-misc
+  (melpazoid--flag
    "#'(lambda " "There is no need to quote lambdas (neither #' nor ')")
-  (melpazoid-misc
+  (melpazoid--flag
    "[^#]'(lambda " "Quoting this lambda may prevent it from being compiled")
   (let ((msg "It's safer to sharp-quote the names of existing functions; use `#'`"))
-    (melpazoid-misc "(apply-on-rectangle '[^,]" msg)
-    (melpazoid-misc "(apply-partially '[^,]" msg)
-    (melpazoid-misc "(apply '[^,]" msg)
-    (melpazoid-misc "(cancel-function-timers '[^,]" msg)
-    (melpazoid-misc "(disassemble '" msg)
-    (melpazoid-misc "(seq-do '[^,]" msg)
-    (melpazoid-misc "(seq-do-indexed '[^,]" msg)
-    (melpazoid-misc "(seq-filter '[^,]" msg)
-    (melpazoid-misc "(seq-mapcat '[^,]" msg)
-    (melpazoid-misc "(seq-map '[^,]" msg)
-    (melpazoid-misc "(seq-map-indexed '[^,]" msg)
-    (melpazoid-misc "(seq-mapn '[^,]" msg)
-    (melpazoid-misc "(mapconcat '[^,]" msg)
-    (melpazoid-misc "(setq indent-line-function '[^,]" msg)
-    (melpazoid-misc "(setq-local indent-line-function '[^,]" msg)
-    (melpazoid-misc "(map-filter '[^,]" msg)
-    (melpazoid-misc "(map-remove '[^,]" msg)
-    (melpazoid-misc "(mapcar '[^,]" msg)
-    (melpazoid-misc "(funcall '[^,]" msg)
-    (melpazoid-misc "(cl-assoc-if '[^,]" msg)
-    (melpazoid-misc "(call-interactively '" msg)
-    (melpazoid-misc "(callf '[^,]" msg)
-    (melpazoid-misc "(run-at-time[^(#]*[^#]'" msg)
-    (melpazoid-misc "(seq-find '" msg)
-    (melpazoid-misc "(add-hook '[^[:space:]]+ '[^(]" msg)
-    (melpazoid-misc "(remove-hook '[^[:space:]]+ '" msg)
-    (melpazoid-misc "(advice-add '[^#)]*)" msg)
-    (melpazoid-misc "(advice-remove '[^#)]*)" msg)
-    (melpazoid-misc "(defalias '[^[:space:]]+ '[^#()]*)" msg)
-    (melpazoid-misc "(define-obsolete-function-alias '[[:graph:]]+ '[[:graph:]]" msg)
-    (melpazoid-misc "(run-with-idle-timer[^(#]*[^#]'" msg)))
+    (melpazoid--flag "(apply-on-rectangle '[^,]" msg)
+    (melpazoid--flag "(apply-partially '[^,]" msg)
+    (melpazoid--flag "(apply '[^,]" msg)
+    (melpazoid--flag "(cancel-function-timers '[^,]" msg)
+    (melpazoid--flag "(disassemble '" msg)
+    (melpazoid--flag "(seq-do '[^,]" msg)
+    (melpazoid--flag "(seq-do-indexed '[^,]" msg)
+    (melpazoid--flag "(seq-filter '[^,]" msg)
+    (melpazoid--flag "(seq-mapcat '[^,]" msg)
+    (melpazoid--flag "(seq-map '[^,]" msg)
+    (melpazoid--flag "(seq-map-indexed '[^,]" msg)
+    (melpazoid--flag "(seq-mapn '[^,]" msg)
+    (melpazoid--flag "(mapconcat '[^,]" msg)
+    (melpazoid--flag "(setq indent-line-function '[^,]" msg)
+    (melpazoid--flag "(setq-local indent-line-function '[^,]" msg)
+    (melpazoid--flag "(map-filter '[^,]" msg)
+    (melpazoid--flag "(map-remove '[^,]" msg)
+    (melpazoid--flag "(mapcar '[^,]" msg)
+    (melpazoid--flag "(funcall '[^,]" msg)
+    (melpazoid--flag "(cl-assoc-if '[^,]" msg)
+    (melpazoid--flag "(call-interactively '" msg)
+    (melpazoid--flag "(callf '[^,]" msg)
+    (melpazoid--flag "(run-at-time[^(#]*[^#]'" msg)
+    (melpazoid--flag "(seq-find '" msg)
+    (melpazoid--flag "(add-hook '[^[:space:]]+ '[^(]" msg)
+    (melpazoid--flag "(remove-hook '[^[:space:]]+ '" msg)
+    (melpazoid--flag "(advice-add '[^#)]*)" msg)
+    (melpazoid--flag "(advice-remove '[^#)]*)" msg)
+    (melpazoid--flag "(defalias '[^[:space:]]+ '[^#()]*)" msg)
+    (melpazoid--flag "(define-obsolete-function-alias '[[:graph:]]+ '[[:graph:]]" msg)
+    (melpazoid--flag "(run-with-idle-timer[^(#]*[^#]'" msg)))
 
 (defun melpazoid-check-picky ()
-  "Miscellaneous checker (picky edition)."
+  "Check for other common issues and antipatterns (noisy/picky edition)."
   (melpazoid-check-mixed-indentation)
-  (melpazoid-misc "(format (concat" "Can the `format` and `concat` be combined?") ; nofmt
-  (melpazoid-misc "format-time-string .*%H:%M:%S" "FYI only: %T is equivalent to %H:%M:%S in time strings" nil nil t) ; nofmt
-  (melpazoid-misc "format-time-string .*%m/%d/%y" "FYI only: %D is equivalent to %m/%d/%y in time strings" nil nil t) ; nofmt
-  (melpazoid-misc "format-time-string .*%+4Y-%m-%d" "FYI only: %F is equivalent to %+4Y-%m-%d in time strings" nil nil t) ; nofmt
-  (melpazoid-misc "format-time-string .*%Y-%m-%d" "FYI only: %F is equivalent to %Y-%m-%d in time strings" nil nil t) ; nofmt
-  (melpazoid-misc "format-time.string .*%H:%M[^:]" "FYI only: %R is equivalent to %H:%M in time strings" nil nil t)
-  (melpazoid-misc "^(autoload" "It may be simpler to just `require` this dependency") ; nofmt
-  (melpazoid-misc "http://" "Prefer `https` over `http` if possible ([why?](https://news.ycombinator.com/item?id=22933774))" nil t t) ; nofmt
-  (melpazoid-misc "(when (not " "Optionally use `unless ...` instead of `when (not ...)`") ; nofmt
-  (melpazoid-misc "(when (null " "Optionally use `unless ...` instead of `when (null ...)`") ; nofmt
-  (melpazoid-misc "(not (null " "It may be possible to collapse this double negation (`not` aliases `null`)") ; nofmt
-  (melpazoid-misc "line-number-at-pos" "line-number-at-pos is surprisingly slow on Emacs<31")
-  (melpazoid-misc ")\n\n\n+(" "Prefer one blank line between this top-level form and the next") ; nofmt
-  (melpazoid-misc ";; Package-Version" "Prefer `;; Version` over `;; Package-Version` (MELPA automatically adds `Package-Version`)" nil t nil t) ; nofmt
-  (melpazoid-misc "^;;; Commentary:\n;;\n" "Use a blank line instead of `;;` by itself under your `;;; Commentary` header"))
+  (melpazoid--flag "(format (concat" "Can the `format` and `concat` be combined?") ; nofmt
+  (melpazoid--flag "format-time-string .*%H:%M:%S" "FYI only: %T is equivalent to %H:%M:%S in time strings" nil nil t) ; nofmt
+  (melpazoid--flag "format-time-string .*%m/%d/%y" "FYI only: %D is equivalent to %m/%d/%y in time strings" nil nil t) ; nofmt
+  (melpazoid--flag "format-time-string .*%+4Y-%m-%d" "FYI only: %F is equivalent to %+4Y-%m-%d in time strings" nil nil t) ; nofmt
+  (melpazoid--flag "format-time-string .*%Y-%m-%d" "FYI only: %F is equivalent to %Y-%m-%d in time strings" nil nil t) ; nofmt
+  (melpazoid--flag "format-time.string .*%H:%M[^:]" "FYI only: %R is equivalent to %H:%M in time strings" nil nil t)
+  (melpazoid--flag "^(autoload" "It may be simpler to just `require` this dependency") ; nofmt
+  (melpazoid--flag "http://" "Prefer `https` over `http` if possible ([why?](https://news.ycombinator.com/item?id=22933774))" nil t t) ; nofmt
+  (melpazoid--flag "(when (not " "Optionally use `unless ...` instead of `when (not ...)`") ; nofmt
+  (melpazoid--flag "(when (null " "Optionally use `unless ...` instead of `when (null ...)`") ; nofmt
+  (melpazoid--flag "(not (null " "It may be possible to collapse this double negation (`not` aliases `null`)") ; nofmt
+  (melpazoid--flag "line-number-at-pos" "line-number-at-pos is surprisingly slow on Emacs<31")
+  (melpazoid--flag ")\n\n\n+(" "Prefer one blank line between this top-level form and the next") ; nofmt
+  (melpazoid--flag ";; Package-Version" "Prefer `;; Version` over `;; Package-Version` (MELPA automatically adds `Package-Version`)" nil t nil t) ; nofmt
+  (melpazoid--flag "^;;; Commentary:\n;;\n" "Use a blank line instead of `;;` by itself under your `;;; Commentary` header"))
 
-(defun melpazoid-check-misc ()
-  "Miscellaneous checker."
+(defun melpazoid-check-common ()
+  "Check for other common issues and antipatterns."
   ;; comment style
-  (melpazoid-misc "^ ;[^;]" "Single-line comments should usually begin with `;;`" t nil) ; nofmt
-  (melpazoid-misc "\n\\(;;;\\) .*\n;;; " "Triple semicolons `;;;` are usually for section headings like: `;;; Heading:`" t nil) ; no fmt
+  (melpazoid--flag "^ ;[^;]" "Single-line comments should usually begin with `;;`" t nil) ; nofmt
+  (melpazoid--flag "\n\\(;;;\\) .*\n;;; " "Triple semicolons `;;;` are usually for section headings like: `;;; Heading:`" t nil) ; no fmt
   ;; function signatures
-  (melpazoid-misc "(defun [^ ,]+(" "No space between the function name and argument list" t)
-  (melpazoid-misc "(cl-defun [^ ,]+(" "No space between the function name and argument list" t)
-  (melpazoid-misc "(defmacro [^ ,]+(" "No space between the macro name and argument list" t)
-  (melpazoid-misc "\n.*\\(lexical-binding\\):" "`lexical-binding` must be on the end of the first line" nil t)
-  (melpazoid-misc "(with-temp-buffer (set-buffer " "Either `with-temp-buffer` or `set-buffer` is unnecessary here") ; nofmt
-  (melpazoid-misc "Copyright.*Free Software Foundation" "Have you done the paperwork to assign this copyright?  https://www.fsf.org/blogs/licensing/FSF-copyright-handling" nil t nil t) ; nofmt
-  (melpazoid-misc "This file is part of GNU Emacs." "This may be a copy-paste error?" nil t nil t)
-  (melpazoid-misc "`[A-Z]{2,}'" "Variables in docstrings only need to be capitalized, not back/front-quoted" nil nil t) ; nofmt
-  (melpazoid-misc ";; fill-column:" "Prefer `byte-compile-docstring-max-column` over `fill-column`" nil t) ; nofmt
+  (melpazoid--flag "(defun [^ ,]+(" "No space between the function name and argument list" t)
+  (melpazoid--flag "(cl-defun [^ ,]+(" "No space between the function name and argument list" t)
+  (melpazoid--flag "(defmacro [^ ,]+(" "No space between the macro name and argument list" t)
+  (melpazoid--flag "\n.*\\(lexical-binding\\):" "`lexical-binding` must be on the end of the first line" nil t)
+  (melpazoid--flag "(with-temp-buffer (set-buffer " "Either `with-temp-buffer` or `set-buffer` is unnecessary here") ; nofmt
+  (melpazoid--flag "Copyright.*Free Software Foundation" "Have you done the paperwork to assign this copyright?  https://www.fsf.org/blogs/licensing/FSF-copyright-handling" nil t nil t) ; nofmt
+  (melpazoid--flag "This file is part of GNU Emacs." "This may be a copy-paste error?" nil t nil t)
+  (melpazoid--flag "`[A-Z]{2,}'" "Variables in docstrings only need to be capitalized, not back/front-quoted" nil nil t) ; nofmt
+  ;; when byte-compiling, `byte-compile-docstring-max-column' is the
+  ;; "recommended maximum width of doc string lines" which is overriden by
+  ;; `fill-column' if `fill-column' is bigger.  but when running
+  ;; `fill-paragraph', `fill-column' is ignored in favor of
+  ;; `emacs-lisp-docstring-fill-column'.
+  (melpazoid--flag ";; fill-column:" "Prefer `byte-compile-docstring-max-column` over `fill-column`" nil t) ; nofmt
   ;; paths
-  (melpazoid-misc "~/.emacs" "Prefer  `user-emacs-directory` over `~/.emacs`" nil nil t) ; nofmt
-  (melpazoid-misc "~/.emacs.el" "Prefer `user-emacs-directory` over `~/.emacs.el`" nil nil t) ; nofmt
-  (melpazoid-misc "~/.emacs.d/init.el" "Prefer `user-emacs-directory` over `~/.emacs.d/init.el`" nil nil t) ; nofmt
-  (melpazoid-misc "~/.config/emacs" "Prefer `user-emacs-directory` over `~/.config/emacs`" nil nil t) ; nofmt
-  (melpazoid-misc "\"/tmp/" "Use Emacs 26.1's `(temporary-file-directory)` instead of /tmp in code") ; nofmt
+  (melpazoid--flag "~/.emacs" "Prefer  `user-emacs-directory` over `~/.emacs`" nil nil t) ; nofmt
+  (melpazoid--flag "~/.emacs.el" "Prefer `user-emacs-directory` over `~/.emacs.el`" nil nil t) ; nofmt
+  (melpazoid--flag "~/.emacs.d/init.el" "Prefer `user-emacs-directory` over `~/.emacs.d/init.el`" nil nil t) ; nofmt
+  (melpazoid--flag "~/.config/emacs" "Prefer `user-emacs-directory` over `~/.config/emacs`" nil nil t) ; nofmt
+  (melpazoid--flag "\"/tmp/" "Use Emacs 26.1's `(temporary-file-directory)` instead of /tmp in code") ; nofmt
   ;; possible hacks
-  (melpazoid-misc "^(fset" "Ensure this top-level `fset` isn't being used as a surrogate `defalias` or `define-obsolete-function-alias`") ; nofmt
-  (melpazoid-misc "(fmakunbound" "`fmakunbound` should rarely occur in packages") ; nofmt
-  (melpazoid-misc "(with-no-warnings" "Avoid `with-no-warnings` in production code; handle the root cause whenever possible") ; nofmt
-  (melpazoid-misc "(with-suppressed-warnings" "Avoid `with-suppressed-warnings` in production code; handle the root cause whenever possible") ; nofmt
-  (melpazoid-misc "(ignore-errors" "Avoid `ignore-errors` in production code; handle a specific root cause when possible (q.v. `ignore-error` singular)") ; nofmt
-  (melpazoid-misc "([^ ]*read-string \"[^\"]+[^ \"]\")" "`read-string` prompts should often end with a space" t) ; nofmt
-  (melpazoid-misc "(string-match[^(](symbol-name" "Prefer to use `eq` on symbols") ; nofmt
-  (melpazoid-misc "(defcustom [^ ]*--" "Customizable variables shouldn't be private" t) ; nofmt
+  (melpazoid--flag "^(fset" "Ensure this top-level `fset` isn't being used as a surrogate `defalias` or `define-obsolete-function-alias`") ; nofmt
+  (melpazoid--flag "(fmakunbound" "`fmakunbound` should rarely occur in packages") ; nofmt
+  (melpazoid--flag "(with-no-warnings" "Avoid `with-no-warnings` in production code; handle the root cause whenever possible") ; nofmt
+  (melpazoid--flag "(with-suppressed-warnings" "Avoid `with-suppressed-warnings` in production code; handle the root cause whenever possible") ; nofmt
+  (melpazoid--flag "(ignore-errors" "Avoid `ignore-errors` in production code; handle a specific root cause when possible (q.v. `ignore-error` singular)") ; nofmt
+  (melpazoid--flag "([^ ]*read-string \"[^\"]+[^ \"]\")" "`read-string` prompts should often end with a space" t) ; nofmt
+  (melpazoid--flag "(string-match[^(](symbol-name" "Prefer to use `eq` on symbols") ; nofmt
+  (melpazoid--flag "(defcustom [^ ]*--" "Customizable variables shouldn't be private" t) ; nofmt
   ;; scoping
-  (melpazoid-misc "(eval-when-compile (progn" "No `progn` required under `eval-when-compile`") ; nofmt
-  (melpazoid-misc "(ignore-errors (progn" "No `progn` required under `ignore-errors`") ; nofmt
-  (melpazoid-misc "(unless .+ (progn" "`unless` body does not need to be wrapped in `progn`") ; nofmt
-  (melpazoid-misc "(ignore-errors (re-search-[fb]" "Use `re-search-*`'s NOERROR argument") ; nofmt
-  (melpazoid-misc "(setq inhibit-read-only t" "Use `(let ((inhibit-read-only t)) ...)`") ; nofmt
-  (melpazoid-misc "(ignore-errors (search-[fb]" "Use `search-*`'s NOERROR argument") ; nofmt
-  (melpazoid-misc "(ignore-errors (require '" "Use `require`'s NOERROR argument") ; nofmt
-  (melpazoid-misc "(ignore-errors (line-move" "Use `line-move`'s NOERROR argument") ; nofmt
-  (melpazoid-misc "(ignore-errors (load" "Use `load`'s NOERROR argument") ; nofmt
-  (melpazoid-misc "(ignore-errors (word-search-forward" "Use `word-search-forward`'s NOERROR argument") ; nofmt
+  (melpazoid--flag "(eval-when-compile (progn" "No `progn` required under `eval-when-compile`") ; nofmt
+  (melpazoid--flag "(ignore-errors (progn" "No `progn` required under `ignore-errors`") ; nofmt
+  (melpazoid--flag "(unless .+ (progn" "`unless` body does not need to be wrapped in `progn`") ; nofmt
+  (melpazoid--flag "(ignore-errors (re-search-[fb]" "Use `re-search-*`'s NOERROR argument") ; nofmt
+  (melpazoid--flag "(setq inhibit-read-only t" "Use `(let ((inhibit-read-only t)) ...)`") ; nofmt
+  (melpazoid--flag "(ignore-errors (search-[fb]" "Use `search-*`'s NOERROR argument") ; nofmt
+  (melpazoid--flag "(ignore-errors (require '" "Use `require`'s NOERROR argument") ; nofmt
+  (melpazoid--flag "(ignore-errors (line-move" "Use `line-move`'s NOERROR argument") ; nofmt
+  (melpazoid--flag "(ignore-errors (load" "Use `load`'s NOERROR argument") ; nofmt
+  (melpazoid--flag "(ignore-errors (word-search-forward" "Use `word-search-forward`'s NOERROR argument") ; nofmt
   ;; simplified conditionals
-  (melpazoid-misc "([<>eq/=]+ (point) (line-beginning-position))" "Could this point/line-beginning-position comparison use `bolp`?") ; nofmt
-  (melpazoid-misc "([<>eq/=]+ (point) (line-end-position))" "Could this point/line-end-position comparison use `eolp`?") ; nofmt
-  (melpazoid-misc "([<>eq/=]+ (point) (point-at-bol))" "Could this `point`/`point-at-bol` comparison use `bolp`?") ; nofmt
-  (melpazoid-misc "([<>eq/=]+ (point) (point-at-eol))" "Could this `point`/`point-at-eol` comparison use `eolp`?") ; nofmt
-  (melpazoid-misc "([<>eq/=]+ (point) (pos-bol))" "Could this `point`/`pos-bol` comparison use `bolp`?") ; nofmt
-  (melpazoid-misc "([<>eq/=]+ (point) (pos-eol))" "Could this `point`/`pos-eol` comparison use `eolp`?") ; nofmt
-  (melpazoid-misc "([<>eq/=]+ (point) (point-max))" "Could this `point`/`point-max` comparison use `eobp`?") ; nofmt
-  (melpazoid-misc "([<>eq/=]+ (point) (point-min))" "Could this `point`/`point-min` comparison use `bobp`?") ; nofmt
-  (melpazoid-misc "(goto-char (point-at-bol))" "Consider `beginning-of-line`")
-  (melpazoid-misc "(goto-char (point-at-eol))" "Consider `end-of-line`")
-  (melpazoid-misc "(goto-char (line-beginning-position))" "Consider `beginning-of-line`") ; nofmt
-  (melpazoid-misc "(goto-char (line-end-position))" "Consider `end-of-line`")
-  (melpazoid-misc "(goto-char (pos-bol))" "Consider `beginning-of-line`")
-  (melpazoid-misc "(goto-char (pos-eol))" "Consider `end-of-line`")
-  (melpazoid-misc "(progn (beginning-of-line) (point))" "Consider `pos-bol`") ; nofmt
-  (melpazoid-misc "(progn (end-of-line) (point))" "Consider `pos-eol`") ; nofmt
+  (melpazoid--flag "([<>eq/=]+ (point) (line-beginning-position))" "Could this point/line-beginning-position comparison use `bolp`?") ; nofmt
+  (melpazoid--flag "([<>eq/=]+ (point) (line-end-position))" "Could this point/line-end-position comparison use `eolp`?") ; nofmt
+  (melpazoid--flag "([<>eq/=]+ (point) (point-at-bol))" "Could this `point`/`point-at-bol` comparison use `bolp`?") ; nofmt
+  (melpazoid--flag "([<>eq/=]+ (point) (point-at-eol))" "Could this `point`/`point-at-eol` comparison use `eolp`?") ; nofmt
+  (melpazoid--flag "([<>eq/=]+ (point) (pos-bol))" "Could this `point`/`pos-bol` comparison use `bolp`?") ; nofmt
+  (melpazoid--flag "([<>eq/=]+ (point) (pos-eol))" "Could this `point`/`pos-eol` comparison use `eolp`?") ; nofmt
+  (melpazoid--flag "([<>eq/=]+ (point) (point-max))" "Could this `point`/`point-max` comparison use `eobp`?") ; nofmt
+  (melpazoid--flag "([<>eq/=]+ (point) (point-min))" "Could this `point`/`point-min` comparison use `bobp`?") ; nofmt
+  (melpazoid--flag "(goto-char (point-at-bol))" "Consider `beginning-of-line`")
+  (melpazoid--flag "(goto-char (point-at-eol))" "Consider `end-of-line`")
+  (melpazoid--flag "(goto-char (line-beginning-position))" "Consider `beginning-of-line`") ; nofmt
+  (melpazoid--flag "(goto-char (line-end-position))" "Consider `end-of-line`")
+  (melpazoid--flag "(goto-char (pos-bol))" "Consider `beginning-of-line`")
+  (melpazoid--flag "(goto-char (pos-eol))" "Consider `end-of-line`")
+  (melpazoid--flag "(progn (beginning-of-line) (point))" "Consider `pos-bol`") ; nofmt
+  (melpazoid--flag "(progn (end-of-line) (point))" "Consider `pos-eol`") ; nofmt
   ;; boolean expressions
-  (melpazoid-misc "(eq [^()]*\\<nil\\>.*)" "You can use `null` (or `not`) instead of `eq`")
-  (melpazoid-misc "(not (not " "Collapse this double negation or use `(not (null x))` to disambiguate a bool cast") ; nofmt
-  (melpazoid-misc "(null (not " "Collapse this double negation or use `(not (null x))` to disambiguate a bool cast") ; nofmt
-  (melpazoid-misc "(unless (not " "Use `when ...` instead of `unless (not ...)`") ; nofmt
-  (melpazoid-misc "(unless (null " "Use `when ...` instead of `unless (null ...)`") ; nofmt
+  (melpazoid--flag "(eq [^()]*\\<nil\\>.*)" "You can use `null` (or `not`) instead of `eq`")
+  (melpazoid--flag "(not (not " "Collapse this double negation or use `(not (null x))` to disambiguate a bool cast") ; nofmt
+  (melpazoid--flag "(null (not " "Collapse this double negation or use `(not (null x))` to disambiguate a bool cast") ; nofmt
+  (melpazoid--flag "(unless (not " "Use `when ...` instead of `unless (not ...)`") ; nofmt
+  (melpazoid--flag "(unless (null " "Use `when ...` instead of `unless (null ...)`") ; nofmt
   ;; working with modes
-  (melpazoid-misc "(defun [^ ]-mode" "Use `define-minor-mode` or `define-derived-mode`" t) ; nofmt
-  (melpazoid-misc "(equal major-mode \"" "Prefer e.g. `(derived-mode-p 'xyz)` over string comparison") ; nofmt
-  (melpazoid-misc "(eq major-mode '" "You may want to consider `(derived-mode-p 'xyz)`") ; nofmt
-  (melpazoid-misc "(setq mode-name \"" "`setq mode-name` is unnecessary if you use `define-derived-mode`") ; nofmt
-  (melpazoid-misc "(string-equal major-mode" "Prefer `(derived-mode-p 'xyz)`")
-  (melpazoid-misc "(string= major-mode" "Prefer `(derived-mode-p 'xyz)`")
-  (melpazoid-misc "lighter \"[^\"]+ \"" "Lighter should start, but not end, with a space" t) ; nofmt
-  (melpazoid-misc "lighter \"[^ \"]" "Lighter should start with a space" t)
-  (melpazoid-misc "(setq auto-mode-alist" "Prefer `(add-to-list 'auto-mode-alist ...)`") ; nofmt
-  (melpazoid-misc "(push '([^)]+) auto-mode-alist)" "Prefer `(add-to-list 'auto-mode-alist ...)`")
+  (melpazoid--flag "(defun [^ ]-mode" "Use `define-minor-mode` or `define-derived-mode`" t) ; nofmt
+  (melpazoid--flag "(equal major-mode \"" "Prefer e.g. `(derived-mode-p 'xyz)` over string comparison") ; nofmt
+  (melpazoid--flag "(eq major-mode '" "You may want to consider `(derived-mode-p 'xyz)`") ; nofmt
+  (melpazoid--flag "(setq mode-name \"" "`setq mode-name` is unnecessary if you use `define-derived-mode`") ; nofmt
+  (melpazoid--flag "(string-equal major-mode" "Prefer `(derived-mode-p 'xyz)`")
+  (melpazoid--flag "(string= major-mode" "Prefer `(derived-mode-p 'xyz)`")
+  (melpazoid--flag "lighter \"[^\"]+ \"" "Lighter should start, but not end, with a space" t) ; nofmt
+  (melpazoid--flag "lighter \"[^ \"]" "Lighter should start with a space" t)
+  (melpazoid--flag "(setq auto-mode-alist" "Prefer `(add-to-list 'auto-mode-alist ...)`") ; nofmt
+  (melpazoid--flag "(push '([^)]+) auto-mode-alist)" "Prefer `(add-to-list 'auto-mode-alist ...)`")
   ;; modifying Emacs on load
   ;; https://www.gnu.org/software/emacs/manual/html_node/elisp/Coding-Conventions.html
-  (melpazoid-misc "^(add-hook" "Loading a package should rarely add hooks" nil t) ; nofmt
-  (melpazoid-misc "(add-to-list 'auto-mode-alist.*\\$" "Terminate auto-mode-alist entries with `\\\\'`") ; nofmt
-  (melpazoid-misc "^(advice-add" "Prefer a minor mode to top-level advice. If you can't, ensure you support `(unload-feature)`" nil t) ; nofmt
-  (melpazoid-misc "^(defadvice" "Prefer a minor mode to top-level advice. If you can't, ensure you support `(unload-feature)`" nil t) ; nofmt
-  (melpazoid-misc "^(setq " "Top-level `setq` should usually be replaced by `defvar` or `defconst`") ; nofmt
-  (melpazoid-misc "^(setq-default " "Top-level `setq-default` should usually be replaced by `defvar-local`") ; nofmt
-  (melpazoid-misc "^(make-variable-buffer-local" "Prefer `defvar-local`, or `defcustom` with `:local t`") ; nofmt
+  (melpazoid--flag "^(add-hook" "Loading a package should rarely add hooks" nil t) ; nofmt
+  (melpazoid--flag "(add-to-list 'auto-mode-alist.*\\$" "Terminate auto-mode-alist entries with `\\\\'`") ; nofmt
+  (melpazoid--flag "^(advice-add" "Prefer a minor mode to top-level advice. If you can't, ensure you support `(unload-feature)`" nil t) ; nofmt
+  (melpazoid--flag "^(defadvice" "Prefer a minor mode to top-level advice. If you can't, ensure you support `(unload-feature)`" nil t) ; nofmt
+  (melpazoid--flag "^(setq " "Top-level `setq` should usually be replaced by `defvar` or `defconst`") ; nofmt
+  (melpazoid--flag "^(setq-default " "Top-level `setq-default` should usually be replaced by `defvar-local`") ; nofmt
+  (melpazoid--flag "^(make-variable-buffer-local" "Prefer `defvar-local`, or `defcustom` with `:local t`") ; nofmt
   ;; Testing at load-time
-  (melpazoid-misc "^(cl-assert" "Top-level `cl-assert` should go in a dedicated test suite") ; nofmt
+  (melpazoid--flag "^(cl-assert" "Top-level `cl-assert` should go in a dedicated test suite") ; nofmt
   ;; Keybindings
   ;; https://www.gnu.org/software/emacs/manual/html_node/elisp/Tips-for-Defining.html
-  (melpazoid-misc "(global-set-key" "Don't set global bindings; create a global minor-mode map or instruct users in `;;; Commentary`.") ; nofmt
-  (melpazoid-misc "^(keymap-set" "Top-level `keymap-set` can overwrite bindings.  Try: `(defvar my-map (let ((km (make-sparse-keymap))) (bind-keys ...) km))`") ; nofmt
-  (melpazoid-misc "^(transient-append-suffix" "Top-level `transient-append-suffix': what if a user or package also uses this binding?") ; nofmt
-  (melpazoid-misc "^(bind-keys" "Top-level `bind-keys` can overwrite bindings.  Try: `(defvar my-map (let ((km (make-sparse-keymap))) (bind-keys ...) km))`") ; nofmt
-  (melpazoid-misc "^(define-key" "Top-level `define-key` can overwrite bindings.  Try: `(defvar my-map (let ((km (make-sparse-keymap))) (define-key ...) km))`") ; nofmt
+  (melpazoid--flag "(global-set-key" "Don't set global bindings; create a global minor-mode map or instruct users in `;;; Commentary`.") ; nofmt
+  (melpazoid--flag "^(keymap-set" "Top-level `keymap-set` can overwrite bindings.  Try: `(defvar my-map (let ((km (make-sparse-keymap))) (bind-keys ...) km))`") ; nofmt
+  (melpazoid--flag "^(transient-append-suffix" "Top-level `transient-append-suffix': what if a user or package also uses this binding?") ; nofmt
+  (melpazoid--flag "^(bind-keys" "Top-level `bind-keys` can overwrite bindings.  Try: `(defvar my-map (let ((km (make-sparse-keymap))) (bind-keys ...) km))`") ; nofmt
+  (melpazoid--flag "^(define-key" "Top-level `define-key` can overwrite bindings.  Try: `(defvar my-map (let ((km (make-sparse-keymap))) (define-key ...) km))`") ; nofmt
   ;; f-strings (there are more in `melpazoid-check-picky')
-  (melpazoid-misc "format-time-string .*%I:%M:%S %p" "FYI only: %r is equivalent to %I:%M:%S %p in time strings" nil nil t) ; nofmt
+  (melpazoid--flag "format-time-string .*%I:%M:%S %p" "FYI only: %r is equivalent to %I:%M:%S %p in time strings" nil nil t) ; nofmt
   ;; too many false positives e.g. with `condition-case nil`:
-  ;; (melpazoid-misc "(error (format " "No `format` required; `error` takes an f-string") ; nofmt
-  (melpazoid-misc "(message (format " "No `format` required; `message` takes an f-string") ; nofmt
-  (melpazoid-misc "(user-error (format " "No `format` required; `user-error` takes an f-string") ; nofmt
-  (melpazoid-misc "(insert (concat" "`concat` may be unneeded; `insert` concatenates its arguments") ; nofmt
-  (melpazoid-misc "(warn (format " "No `format` required; `warn` takes an f-string"))
+  ;; (melpazoid--flag "(error (format " "No `format` required; `error` takes an f-string") ; nofmt
+  (melpazoid--flag "(message (format " "No `format` required; `message` takes an f-string") ; nofmt
+  (melpazoid--flag "(user-error (format " "No `format` required; `user-error` takes an f-string") ; nofmt
+  (melpazoid--flag "(insert (concat" "`concat` may be unneeded; `insert` concatenates its arguments") ; nofmt
+  (melpazoid--flag "(warn (format " "No `format` required; `warn` takes an f-string"))
 
-(defun melpazoid-misc (regexp msg &optional
+(defun melpazoid--flag (regexp msg &optional
                               no-smart-space
                               include-comments
                               include-strings
                               case-insensitive
                               exclude-pattern)
-  "If a search for REGEXP passes, report MSG as a misc check.
+  "If a search for REGEXP passes, flag it with MSG.
 If REGEXP defines any groups, group 1's position is reported.
 If NO-SMART-SPACE is nil, use smart spaces -- i.e. replace all
 SPC characters in REGEXP with [[:space:]]+.  If INCLUDE-COMMENTS
@@ -460,10 +465,10 @@ Matches with EXCLUDE-PATTERN will not be included."
           (when (and
                  (or include-comments (not (nth 4 (syntax-ppss))))
                  (or include-strings (not (nth 3 (syntax-ppss))))
-                 (not (melpazoid-misc--exclude-p exclude-pattern)))
+                 (not (melpazoid-flag--exclude-p exclude-pattern)))
             (melpazoid--annotate-line msg)))))))
 
-(defun melpazoid-misc--exclude-p (exclude-pattern)
+(defun melpazoid-flag--exclude-p (exclude-pattern)
   "Return non-nil if match data matches EXCLUDE-PATTERN."
   (when exclude-pattern
     (string-match exclude-pattern (match-string 0) nil 'inhibit-modify)))
@@ -513,12 +518,12 @@ OBJECTS are objects to interpolate into the string using `format'."
   (let ((filename (or filename (buffer-file-name (current-buffer)))))
     (save-window-excursion
       (set-buffer (find-file filename))
-      (melpazoid-byte-compile filename)
-      (melpazoid-checkdoc filename)
-      (melpazoid-check-declare filename)
-      (melpazoid-package-lint)
+      (melpazoid-section-byte-compile filename)
+      (melpazoid-section-checkdoc filename)
+      (melpazoid-section-check-declare filename)
+      (melpazoid-section-package-lint)
       ;; (melpazoid-elint)
-      (melpazoid-check-experimentals))
+      (melpazoid-section-miscellaneous))
     (pop-to-buffer melpazoid-buffer)
     (goto-char (point-min))))
 
@@ -549,17 +554,17 @@ OBJECTS are objects to interpolate into the string using `format'."
     ;; run byte-compile BEFORE other checks, because the other checks might
     ;; bring in arbitrary dependencies that will affect the compile runtime
     (dolist (filename filenames nil)
-      (melpazoid-byte-compile filename))
+      (melpazoid-section-byte-compile filename))
     (dolist (filename filenames nil)
       (set-buffer (find-file filename))
-      (melpazoid-package-lint))
+      (melpazoid-section-package-lint))
     (dolist (filename filenames nil)
       (set-buffer (find-file filename))
-      (melpazoid-check-experimentals))
+      (melpazoid-section-miscellaneous))
     (dolist (filename filenames nil)
-      (melpazoid-check-declare filename))
+      (melpazoid-section-check-declare filename))
     (dolist (filename filenames nil)
-      (melpazoid-checkdoc filename))
+      (melpazoid-section-checkdoc filename))
 
     ;; check whether FILENAMEs can be simply loaded
     (let ((load-error nil))
