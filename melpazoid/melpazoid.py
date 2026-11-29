@@ -432,7 +432,7 @@ def _check_pr_template(pr_number: str) -> bool:
     if not pr_template_valid:
         _fail(
             "- Please restore the original pull-request template"
-            + " https://raw.githubusercontent.com/melpa/melpa/refs/heads/master/.github/PULL_REQUEST_TEMPLATE.md"
+            + " https://raw.githubusercontent.com/melpa/melpa/refs/heads/main/.github/PULL_REQUEST_TEMPLATE.md"
             + " and make sure to fill out the checklist."
         )
     return pr_template_valid
@@ -1146,8 +1146,7 @@ def melpa_packages(*keywords: str) -> dict[str, str]:
     """
     # q.v. 'http://melpa.org/archive.json'
     sources = {
-        kw: f"https://github.com/melpa/melpa/blob/master/recipes/{kw}"
-        for kw in keywords
+        kw: f"https://github.com/melpa/melpa/blob/main/recipes/{kw}" for kw in keywords
     }
     return {
         kw: f"https://melpa.org/#/{kw}" for kw, url in sources.items() if _url_ok(url)
@@ -1323,7 +1322,7 @@ def _package_build_files() -> dict[str, str]:
     """Grab the required package-build files from the MELPA repo."""
     return {
         filename: _url_get(
-            'https://raw.githubusercontent.com/melpa/melpa/master/'
+            'https://raw.githubusercontent.com/melpa/melpa/main/'
             f"package-build/{filename}"
         )
         for filename in [
