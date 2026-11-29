@@ -869,14 +869,6 @@ def _files_in_recipe(recipe: str, repo: Path) -> list[Path]:
     return sorted(file for file in files if file.exists())
 
 
-def package_name(recipe: str) -> str:
-    """Return the package's name, based on the recipe.
-    >>> package_name('(shx :files ...)')
-    'shx'
-    """
-    return elisp_tokenize(recipe)[1]
-
-
 def _main_file(files: list[Path], recipe: str) -> Path | None:
     """Figure out the 'main' file of the recipe, per MELPA convention.
     >>> _main_file([Path('pkg/a.el'), Path('pkg/b.el')], '(a :files ...)')
@@ -1080,6 +1072,14 @@ def _default_recipe(recipe: str) -> str:
     return '(' + ' '.join(operator.itemgetter(*indices)(tokens)) + ')'
 
 
+def package_name(recipe: str) -> str:
+    """Return the package's name, based on the recipe.
+    >>> package_name('(shx :files ...)')
+    'shx'
+    """
+    return elisp_tokenize(recipe)[1]
+
+
 @functools.lru_cache
 def emacsattic_packages(*keywords: str) -> dict[str, str]:
     """(Obsolete) packages on Emacsattic matching 'keywords'.
@@ -1100,9 +1100,9 @@ def emacswiki_packages(*keywords: str) -> dict[str, str]:
     packages = {}
     for keyword in set(keywords):
         el_file = keyword if keyword.endswith('.el') else keyword + '.el'
-        pkg = f"https://github.com/emacsmirror/emacswiki.org/blob/master/{el_file}"
-        if _url_ok(pkg):
-            packages[keyword] = pkg
+        url = f"https://github.com/emacsmirror/emacswiki.org/blob/master/{el_file}"
+        if _url_ok(url):
+            packages[keyword] = url
     return packages
 
 
@@ -1123,33 +1123,34 @@ def emacsmirror_packages() -> dict[str, str]:
 def elpa_packages(*keywords: str) -> dict[str, str]:
     """ELPA packages matching keywords.
     >>> elpa_packages('git-modes')  # uses wider internet
-    {'git-modes (nongnu)': 'https://elpa.nongnu.org/nongnu/git-modes.html'}
-    >>> sorted(elpa_packages('ivy'))
-    ['ivy', 'ivy (devel)']
+    {'git-modes': 'https://elpa.nongnu.org/nongnu/git-modes.html'}
+    >>> elpa_packages('ivy')
+    {'ivy': 'https://elpa.gnu.org/packages/ivy.html'}
     """
-    elpa = 'https://elpa.gnu.org'
-    nongnu_elpa = 'https://elpa.nongnu.org'
-    sources = {
-        # note: devel CAN have unique packages, e.g. shell-quasiquote (2025/02/12)
-        **{f"{kw} (devel)": f"{elpa}/devel/{kw}.html" for kw in keywords},
-        **{kw: f"{elpa}/packages/{kw}.html" for kw in keywords},
-        **{f"{kw} (nongnu)": f"{nongnu_elpa}/nongnu/{kw}.html" for kw in keywords},
-    }
-    return {kw: url for kw, url in sources.items() if _url_ok(url)}
+    packages: dict[str, str] = {}
+    for kw in keywords:
+        elpa_urls = [
+            f"https://elpa.gnu.org/packages/{kw}.html",
+            f"https://elpa.nongnu.org/nongnu/{kw}.html",
+            f"https://elpa.gnu.org/devel/{kw}.html",
+            f"https://elpa.nongnu.org/nongnu-devel/{kw}.html",
+        ]
+        if url := next(filter(_url_ok, elpa_urls), None):
+            packages[kw] = url
+    return packages
 
 
 @functools.lru_cache
 def melpa_packages(*keywords: str) -> dict[str, str]:
     """MELPA packages matching keywords.
-    >>> melpa_packages('highlight-symbol')  # uses wider internet
+    >>> melpa_packages('highlight-symbol')
     {'highlight-symbol': 'https://melpa.org/#/highlight-symbol'}
     """
     # q.v. 'http://melpa.org/archive.json'
-    sources = {
-        kw: f"https://github.com/melpa/melpa/blob/main/recipes/{kw}" for kw in keywords
-    }
     return {
-        kw: f"https://melpa.org/#/{kw}" for kw, url in sources.items() if _url_ok(url)
+        kw: f"https://melpa.org/#/{kw}"
+        for kw in keywords
+        if _url_ok(f"https://raw.githubusercontent.com/melpa/melpa/main/recipes/{kw}")
     }
 
 
