@@ -274,12 +274,12 @@ def section_containerized_build(recipe: str, repo: Path) -> None:
 
     _write_requirements(package_name(recipe), files)
 
-    _note(f"<!-- Building container for {package_name(recipe)}... 🐳 -->")
+    _note(f"<!--\nBuilding container for {package_name(recipe)}... 🐳")
     run_env = dict(os.environ, DOCKER_OUTPUT='--quiet')  # or --progress=plain
     cmd = ['make', '-C', str(_MELPAZOID_ROOT), 'image']
     subprocess.run(cmd, check=True, env=run_env)
+    _note('-->')
 
-    _note('\n<!-- Running tests... -->')
     cmd = ['make', '-C', str(_MELPAZOID_ROOT), 'test']
     if main_file := _main_file(files, recipe):
         cmd.append(f"PACKAGE_MAIN={main_file.name}")
