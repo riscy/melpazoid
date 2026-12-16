@@ -19,7 +19,6 @@
 ;; NOTE: avoid top-level "require"s - these can influence `melpazoid-section-byte-compile'
 
 (defconst melpazoid-buffer "*melpazoid*" "Name of the melpazoid buffer.")
-(defvar melpazoid-can-modify-buffers nil "Whether melpazoid can modify buffers.")
 (defvar melpazoid--pending "" "Text that will (maybe) be appended to the report.")
 
 (defun melpazoid-section-byte-compile (filename)
@@ -27,10 +26,10 @@
   (melpazoid-insert "\n━ `%s` with byte-compile using Emacs %s:"
                     (file-name-nondirectory filename)
                     emacs-version)
-  (melpazoid--remove-no-compile)
   (melpazoid--kill-buffer "*Compile-Log*")
   (setq-default text-quoting-style 'grave)
   (let ((inhibit-message t)
+        (ignored-local-variables (cons 'no-byte-compile ignored-local-variables))
         (load-path (append (melpazoid--package-load-paths) load-path)))
     (byte-compile-file filename))
   (with-current-buffer (get-buffer-create "*Compile-Log*")
@@ -43,18 +42,6 @@
        (melpazoid--newline-trim (buffer-substring (point) (point-max))))
       (melpazoid-insert "```")
       (melpazoid-commit-pending))))
-
-(defun melpazoid--remove-no-compile ()
-  "Remove `no-byte-compile' directive.
-It should only be set to t for themes."
-  (save-excursion
-    (when melpazoid-can-modify-buffers
-      (goto-char (point-min))
-      (while (re-search-forward "no-byte-compile:[\s\t]*t" nil t)
-        (delete-char -1)
-        (insert "nil")
-        (melpazoid-insert "- Temporarily ignoring `no-byte-compile` flag")
-        (save-buffer)))))
 
 (defun melpazoid--package-load-paths ()
   "Return a list of package load-paths.
@@ -575,7 +562,6 @@ OBJECTS are objects to interpolate into the string using `format'."
    (string= (file-name-extension filename) "el")))
 
 (when noninteractive
-  (setq melpazoid-can-modify-buffers t)
   (add-to-list 'load-path ".")
 
   (let (filenames)
