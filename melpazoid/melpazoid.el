@@ -223,19 +223,19 @@ a Docker container, e.g. kellyk/emacs does not include the .el files."
 (defun melpazoid-section-forward-declarations ()
   "Section covering correctness of forward declarations."
   ;; forward declaring private functions and variables from an external source:
-  (let* ((main-file-el (melpazoid--package-lint-main-file))
-         (main-file-base
-          (and main-file-el
-               (string-trim-right (file-name-base main-file-el) "-mode"))))
-    (when main-file-base
-      (melpazoid--flag
-       "(declare-function \\([^[:space:]\n]+--[^[:space:]\n]+\\)"
-       "`declare-function` on external private function: compiler won't see breaking changes"
-       nil nil nil nil main-file-base)
-      (melpazoid--flag
-       "(defvar \\([^[:space:]\n]+--[^[:space:]\n)]+\\)"
-       "`defvar` on external private variable: compiler won't see breaking changes"
-       nil nil nil nil main-file-base)))
+  (when-let* ((main-file-el (melpazoid--package-lint-main-file))
+              (package-name-re
+               (concat "\\`"
+                       (regexp-quote
+                        (string-trim-right (file-name-base main-file-el) "-mode")))))
+    (melpazoid--flag
+     "(declare-function \\([^[:space:]\n]+--[^[:space:]\n]+\\)"
+     "`declare-function` on external private function: compiler won't see breaking changes"
+     nil nil nil nil package-name-re)
+    (melpazoid--flag
+     "(defvar \\([^[:space:]\n]+--[^[:space:]\n)]+\\)"
+     "`defvar` on external private variable: compiler won't see breaking changes"
+     nil nil nil nil package-name-re))
   ;; forward declaring functions from a file that is already loaded:
   (goto-char (point-min))
   (while (re-search-forward "^(require[ \t\n]+'\\([^ \t\n)]+\\))" nil t)
@@ -475,6 +475,8 @@ then also scan comments for REGEXP; similar for INCLUDE-STRINGS.
 CASE-INSENSITIVE determines the case-sensitivity of the matches.
 Matches with EXCLUDE-PATTERN will not be included."
   (unless no-smart-space
+    (when (string-match-p "\\[[^]]* " regexp)  ; i.e. space inside []
+      (error "`melpazoid--flag` smart-space doesn't work with %S" regexp))
     (setq regexp (replace-regexp-in-string " " "[[:space:]\n]+" regexp)))
   (save-excursion
     (goto-char (point-min))
@@ -483,6 +485,8 @@ Matches with EXCLUDE-PATTERN will not be included."
         (save-excursion
           (goto-char (or (match-beginning 1) (match-beginning 0)))
           (when (and
+                 ;; `syntax-ppss' checks state *before* point; we'll still match
+                 ;; when on an opening " or ; when strings/comments are excluded
                  (or include-comments (not (nth 4 (syntax-ppss))))
                  (or include-strings (not (nth 3 (syntax-ppss))))
                  (not (melpazoid-flag--exclude-p exclude-pattern)))
@@ -491,7 +495,8 @@ Matches with EXCLUDE-PATTERN will not be included."
 (defun melpazoid-flag--exclude-p (exclude-pattern)
   "Return non-nil if match data matches EXCLUDE-PATTERN."
   (when exclude-pattern
-    (string-match exclude-pattern (match-string 0) nil 'inhibit-modify)))
+    (let ((match-data (or (match-string 1) (match-string 0))))
+      (string-match exclude-pattern match-data nil 'inhibit-modify))))
 
 (defun melpazoid--annotate-line (msg)
   "Annotate the current line with MSG."
